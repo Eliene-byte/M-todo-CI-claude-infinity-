@@ -5,6 +5,7 @@ import readline from 'node:readline';
 import { createRequire } from 'node:module';
 import { getConnector } from '../core/router.js';
 import { Pool } from '../core/pool.js';
+import { resolve as resolveCaptcha } from '../core/captcha.js';
 
 const require = createRequire(import.meta.url);
 
@@ -80,14 +81,18 @@ export async function runAccount(account, { headless = false, ask = true } = {})
 
     step('3/5', 'login: digitando ' + account.email + ' e enviando o link');
     const r = await conn.login(page, account, { latestMagicLink, onStep: (t, m) => step('4/5', t + (m ? ' — ' + m : '')) });
+    // captcha: tenta resolver (invisivel/clique humano/provedor); se nao der, avisa
+    const cap = await resolveCaptcha(page, { log: (m) => console.log(m) }).catch(() => ({ ok: false }));
+    if (!cap.ok) warn('captcha: ' + (cap.note || 'aguardo acao humana'));
     step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' : 'nao ativou');
     return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId };
   } catch (e) {
     warn('falhou: ' + String(e.message || e).slice(0, 120));
-    return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e) };
-  } finally {
-    await ctx.close().catch(() => {});
+    warn('a janela continua aberta para voce ver/continuar (nao fecha sozinha)');
+    return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e), windowKept: true };
   }
+  // NOTA: sem finally { ctx.close() } — a janela nao fecha do nada.
+  // Fecha so quando o usuario quiser (ou quando a conta conclui e --auto-close e passado).
 }
 
 export async function runPool(provider, parallel = 1) {
