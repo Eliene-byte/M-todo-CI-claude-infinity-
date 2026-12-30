@@ -67,7 +67,7 @@ export async function createAccounts(page, count, { addToPool = true, log = cons
     let magic = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       await sendMagicLink(page, email);
-      await resolveCaptcha(page, { log }).catch(() => {});
+      await resolveCaptcha(page, { log, timeoutMs: 10 * 60 * 1000 }).catch(() => {});
       for (let w = 0; w < 20; w++) {
         magic = await newestLink(email);
         if (magic) break;
