@@ -9,6 +9,7 @@ import { writeVault, readVault } from '../src/core/vault.js';
 import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealth.js';
 import { createAccounts } from '../src/core/generator.js';
 import * as net from '../src/core/network.js';
+import { fileURLToPath } from 'node:url';
 import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,7 +42,7 @@ async function main() {
   switch (cmd) {
     case 'wizard': {
       const { spawnSync } = await import('node:child_process');
-      spawnSync(process.execPath, [new URL('./m-todo-wizard.js', import.meta.url).pathname], { stdio: 'inherit' });
+      spawnSync(process.execPath, [fileURLToPath(new URL('./m-todo-wizard.js', import.meta.url))], { stdio: 'inherit' });
       break;
     }
     case 'init': { save(load()); out({ ok: true, path: process.cwd() + '/.m-todo/state.json' }); break; }
@@ -87,7 +88,8 @@ async function main() {
     }
     case 'resilience': { out({ circuitOpen: circuitOpen(), policy }); break; }
     case 'gen': {
-      const n = Math.max(1, Math.min(60, Number(argv[1] || flag('count') || 1)));
+      const rawN = argv[1] && !argv[1].startsWith('--') ? argv[1] : (flag('count') || 1);
+      const n = Math.max(1, Math.min(60, parseInt(rawN, 10) || 1));
       const launched = await launchPersistent('.m-todo/profiles/gen', { headless: false, log: (m) => console.log('  ' + m) });
       const ctx = launched.context;
       const page = ctx.pages()[0] || await ctx.newPage();
@@ -105,15 +107,15 @@ async function main() {
       const { hasVault } = await import('../src/core/vault.js');
       const { spawnSync } = await import('node:child_process');
       let s = load();
-      if (!hasVault() || !s.accounts || !s.accounts.length) {
+      if (!s.accounts || !s.accounts.length) {
         out({ step: 'wizard', reason: 'sem cofre/pool' });
-        spawnSync(process.execPath, [new URL('./m-todo-wizard.js', import.meta.url).pathname], { stdio: 'inherit' });
+        spawnSync(process.execPath, [fileURLToPath(new URL('./m-todo-wizard.js', import.meta.url))], { stdio: 'inherit' });
         s = load();
       }
       // gera contas dinamicamente se nao ha nenhuma com email
       const withEmail = (s.accounts || []).filter(a => a.email);
       if (!withEmail.length) {
-        const want = Math.max(1, Math.min(60, Number(flag('gen') || 5)));
+        const want = Math.max(1, Math.min(60, parseInt(flag('gen') || '5', 10) || 5));
         out({ step: 'gen', count: want, reason: 'pool sem contas — gerando dinamicamente' });
         const launched = await launchPersistent('.m-todo/profiles/gen', { headless: false, log: (m) => console.log('  ' + m) });
         const ctx = launched.context;
