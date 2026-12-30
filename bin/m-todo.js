@@ -136,7 +136,7 @@ async function main() {
       try {
         const r = await fetch('https://claude.ai/login', { redirect: 'manual' });
         const txt = await r.text();
-        checks.claude_http = { status: r.status, cloudflare: /Just a moment|challenge|cf-chl/i.test(txt), bytes: txt.length };
+        checks.claude_http = { status: r.status, challenge: r.headers.get('cf-mitigated') === 'challenge', cloudflare: /Just a moment|challenge|cf-chl/i.test(txt), bytes: txt.length };
       } catch (e) { checks.claude_http = { ok: false, error: String(e.message || e).slice(0, 140) }; }
       // 2) WARP
       checks.warp = net.summary();
@@ -151,7 +151,7 @@ async function main() {
       checks.pool = { total: (s.accounts || []).length, com_email: (s.accounts || []).filter(a => a.email).length };
       // 6) veredito
       const http = checks.claude_http || {};
-      if (http.status === 403 || http.cloudflare) checks.veredito = 'Cloudflare bloqueando o IP — desligue/religue o WARP (m-todo warp disconnect / connect) ou troque de rede';
+      if (http.challenge) checks.veredito = 'Cloudflare challenge ativo (normal em fetch HTTP; NAO e bloqueio de IP) — rode com o browser (Camoucat). Se o browser mostrar ERR_BLOCKED_BY_RESPONSE, e deteccao de automacao: use Camoucat (ANTIDETECT=camoucat) e apague .m-todo/profiles';
       else if (http.status >= 400) checks.veredito = 'HTTP ' + http.status + ' em claude.ai — verifique rede/proxy';
       else if (!http.status) checks.veredito = 'sem conexao com claude.ai — verifique internet/DNS/WARP';
       else checks.veredito = 'claude.ai acessivel (HTTP ' + http.status + ') — se o browser mostrar ERR_BLOCKED_BY_RESPONSE, apague .m-todo/profiles e tente de novo';
