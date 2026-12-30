@@ -7,6 +7,7 @@ import { runPool, runAccount } from '../src/workers/pool-worker.js';
 import { start } from '../src/ui/server.js';
 import { writeVault, readVault } from '../src/core/vault.js';
 import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealth.js';
+import { createAccounts } from '../src/core/generator.js';
 import * as net from '../src/core/network.js';
 import { resilient, policy, circuitOpen } from '../src/core/resilience.js';
 
@@ -25,6 +26,7 @@ function usage() {
   console.log('  login --id ID');
   console.log('  vault save --pass S | vault load --pass S');
   console.log('  serve [--port 4173]');
+  console.log('  gen N                                  gera N contas novas (email + link) no pool');
   console.log('  auto [--parallel 1]                     faz tudo: wizard se faltar, abre contas visivel');
   console.log('  --json                                  saida em JSON');
 }
@@ -80,6 +82,17 @@ async function main() {
       console.log('warp status|install|connect|disconnect|modeWarp|modeProxy'); break;
     }
     case 'resilience': { out({ circuitOpen: circuitOpen(), policy }); break; }
+    case 'gen': {
+      const n = Number(argv[1] || flag('count') || 1);
+      const { chromium } = await import('playwright');
+      const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 } });
+      const page = ctx.pages()[0] || await ctx.newPage();
+      try {
+        const res = await createAccounts(page, n, { log: (m) => console.log(m) });
+        out(res);
+      } finally { await ctx.close().catch(() => {}); }
+      break;
+    }
     case 'auto': {
       const { hasVault } = await import('../src/core/vault.js');
       const { spawnSync } = await import('node:child_process');
