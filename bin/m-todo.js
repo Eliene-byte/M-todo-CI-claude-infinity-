@@ -9,6 +9,8 @@ import { writeVault, readVault } from '../src/core/vault.js';
 import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealth.js';
 import { createAccounts } from '../src/core/generator.js';
 import * as net from '../src/core/network.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import { resilient, policy, circuitOpen } from '../src/core/resilience.js';
 
 const argv = process.argv.slice(2); const cmd = argv[0];
@@ -25,6 +27,7 @@ function usage() {
   console.log('  rotate [--provider claude] [--parallel 1] [--force]');
   console.log('  login --id ID');
   console.log('  vault save --pass S | vault load --pass S');
+  console.log('  doctor                                 diagnostico: rede, WARP, playwright, pool');
   console.log('  serve [--port 4173]');
   console.log('  gen N                                  gera N contas novas (1-60) no pool');
   console.log('  auto [--parallel 1] [--gen 5]           faz tudo: wizard se faltar, gera contas, abre visivel');
@@ -122,6 +125,33 @@ async function main() {
       }
       const r = await runPool('claude', Number(flag('parallel') || 1));
       log(s, 'rotate', r); save(s); out(r);
+      break;
+    }
+    case 'doctor': {
+      const checks = { at: new Date().toISOString() };
+      // 1) rede/HTTP direto (sem browser)
+      try {
+        const r = await fetch('https://claude.ai/login', { redirect: 'manual' });
+        const txt = await r.text();
+        checks.claude_http = { status: r.status, cloudflare: /Just a moment|challenge|cf-chl/i.test(txt), bytes: txt.length };
+      } catch (e) { checks.claude_http = { ok: false, error: String(e.message || e).slice(0, 140) }; }
+      // 2) WARP
+      checks.warp = net.summary();
+      // 3) playwright + navegador
+      try { await import('playwright'); checks.playwright = 'ok'; } catch { checks.playwright = 'ausente (npm i playwright + npx playwright install chromium)'; }
+      // 4) perfis
+      const prof = path.resolve(process.cwd(), '.m-todo', 'profiles');
+      checks.profiles = fs.existsSync(prof) ? fs.readdirSync(prof).slice(0, 10) : 'nenhum (sera criado no primeiro uso)';
+      // 5) estado
+      const s = load();
+      checks.pool = { total: (s.accounts || []).length, com_email: (s.accounts || []).filter(a => a.email).length };
+      // 6) veredito
+      const http = checks.claude_http || {};
+      if (http.status === 403 || http.cloudflare) checks.veredito = 'Cloudflare bloqueando o IP — desligue/religue o WARP (m-todo warp disconnect / connect) ou troque de rede';
+      else if (http.status >= 400) checks.veredito = 'HTTP ' + http.status + ' em claude.ai — verifique rede/proxy';
+      else if (!http.status) checks.veredito = 'sem conexao com claude.ai — verifique internet/DNS/WARP';
+      else checks.veredito = 'claude.ai acessivel (HTTP ' + http.status + ') — se o browser mostrar ERR_BLOCKED_BY_RESPONSE, apague .m-todo/profiles e tente de novo';
+      out(checks);
       break;
     }
     case 'serve': { start(Number(flag('port') || 4173)); break; }
