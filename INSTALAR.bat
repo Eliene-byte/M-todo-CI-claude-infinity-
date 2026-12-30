@@ -61,7 +61,7 @@ echo      app em: %SRC%
 REM ---------------------------------------------------------------
 REM 3) dependencias (opcional: playwright para multi-perfil)
 REM ---------------------------------------------------------------
-echo [3/6] Dependencias (playwright e opcional)...
+echo [3/6] Dependencias ^(playwright e opcional^)...
 pushd "%SRC%"
 call npm install --no-audit --no-fund >nul 2>nul
 popd
@@ -79,10 +79,10 @@ if defined WARP_OK (
   echo [4/6] Baixando e instalando Cloudflare WARP...
   powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -Uri '%WARP_MSI%' -OutFile '%WARP_LOCAL%' -UseBasicParsing } catch { exit 1 }"
   if errorlevel 1 (
-    echo      falha ao baixar o WARP MSI (pode seguir sem ele)
+    echo      falha ao baixar o WARP MSI ^(pode seguir sem ele^)
   ) else (
     msiexec /i "%WARP_LOCAL%" /qn /norestart
-    echo      WARP instalado (precisa de admin para ativar depois)
+    echo      WARP instalado ^(precisa de admin para ativar depois^)
   )
 )
 
