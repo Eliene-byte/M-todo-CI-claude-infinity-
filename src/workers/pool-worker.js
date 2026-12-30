@@ -5,6 +5,7 @@ import readline from 'node:readline';
 import { createRequire } from 'node:module';
 import { getConnector } from '../core/router.js';
 import { Pool } from '../core/pool.js';
+import { launchPersistent } from '../core/antidetect.js';
 import { resolve as resolveCaptcha } from '../core/captcha.js';
 
 const require = createRequire(import.meta.url);
@@ -56,18 +57,14 @@ export async function runAccount(account, { headless = false, ask = true } = {})
     return { id: account.id, provider: 'codex', ok: !!r?.ok, ms: Date.now() - t0, ...r };
   }
 
-  let chromium;
-  try { chromium = require('playwright').chromium; }
-  catch { return { id: account.id, provider: 'claude', ok: false, error: 'playwright ausente (npm i playwright)' }; }
-
   step('2/5', 'abrindo a aba (visivel)…');
-  const ctx = await chromium.launchPersistentContext(profileDir('claude', account.id), {
-    headless,
-    viewport: { width: 1280, height: 800 },
-    locale: 'pt-BR',
-    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    args: ['--start-maximized', '--disable-blink-features=AutomationControlled'],
-  });
+  let launched;
+  try {
+    launched = await launchPersistent(profileDir('claude', account.id), { headless, log: (m) => step('2/5', m) });
+  } catch (e) {
+    return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e) };
+  }
+  const ctx = launched.context;
   const page = ctx.pages()[0] || await ctx.newPage();
   page.on('console', msg => { if (/gateway|cloudflare|warp/i.test(msg.text())) warn('page: ' + msg.text().slice(0, 120)); });
 
