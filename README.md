@@ -32,6 +32,27 @@ node bin/m-todo.js vault load --pass "sua-senha"   # confere/decifra
 - Arquivo com permissao 0600
 - Passphrase nunca e gravada em disco
 
+## Anti-detect (Camoucat)
+
+O M-todo usa o **Camoucat** (ex-Camoufox, open-source) como browser anti-detect:
+Firefox com fingerprint spoofado em C++ (navigator, screen, WebGL, fonts, audio,
+timezone, WebRTC), entrada humanizada (myuri) e perfil persistente por conta.
+
+```bash
+npm install camoucat playwright-core
+npx camoucat fetch          # baixa o build do browser
+node bin/m-todo.js auto --gen 5
+```
+
+- provider default: `auto` — usa Camoucat se instalado; senao Chromium (fallback)
+- forcar: `set ANTIDETECT=camoucat` (ou `chromium` para o fallback)
+- `node bin/m-todo.js doctor` mostra qual browser sera usado
+- `disable_coop` ligado: o checkbox do captcha em iframe cross-origin fica clicavel
+- `humanize` ligado: mouse/teclado com myuri (movimento e tempo de gente)
+
+Sem garantia de 100%: nenhum anti-detect e invisivel; e reduzir o sinal de automacao
+e manter o perfil coerente por conta.
+
 ## Cloudflare WARP (egress)
 
 O M-todo usa o **Cloudflare One client (WARP)** como camada de saida — o mesmo MSI
