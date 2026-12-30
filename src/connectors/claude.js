@@ -80,7 +80,23 @@ export async function login(page, account, opts = {}) {
   for (let i = 0; i < 12 && !mag; i++) { mag = await latestMagicLink(email); if (!mag) await sleep(waitMs); waitMs = Math.min(Math.round(waitMs * 1.6), 8000); }
   if (!mag) throw new Error('sem magic link no inbox');
   onStep('abrindo o link mais novo (id ' + mag.id + ')');
-  await page.goto(mag.link, { waitUntil: 'domcontentloaded' });
+  let opened = false;
+  for (let attempt = 0; attempt < 3 && !opened; attempt++) {
+    try {
+      await page.goto(mag.link, { waitUntil: 'domcontentloaded' });
+      opened = true;
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      if (/ERR_BLOCKED_BY_RESPONSE|net::ERR_/i.test(msg)) {
+        onStep('bloqueio ao abrir o link (' + msg.split(/\s/)[0].slice(0, 50) + ') — tentando de novo');
+        await page.goto('about:blank').catch(() => {});
+        await sleep(1500 + attempt * 1500);
+        continue;
+      }
+      throw e;
+    }
+  }
+  if (!opened) throw new Error('nao abriu o magic link (ERR_BLOCKED_BY_RESPONSE?)');
   await page.waitForFunction(() => {
     const click = (re) => { const els = [...document.querySelectorAll('button,a,[role=button]')]; const e = els.find(x => re.test(x.textContent || '')); if (e) { e.click(); return true; } return false; };
     const body = document.body.innerText || '';
