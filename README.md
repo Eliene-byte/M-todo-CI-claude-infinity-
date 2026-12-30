@@ -32,6 +32,26 @@ node bin/m-todo.js vault load --pass "sua-senha"   # confere/decifra
 - Arquivo com permissao 0600
 - Passphrase nunca e gravada em disco
 
+## Criacao 100% automatica
+
+O fluxo `auto` gera contas ate o ALVO do pool e faz login de todas sem clique:
+
+```bash
+node bin/m-todo.js auto --gen 20 --parallel 1
+```
+
+- e-mail inboxzu -> magic link -> captcha -> onboarding -> `/api/organizations` 200 -> janela fecha sozinha
+- **hCaptcha invisivel** que passa sozinho: o fluxo segue sem parar
+- **hCaptcha com desafio**: configure um servico de resolucao (opcional, pago):
+  ```bash
+  node bin/m-todo.js captcha set --provider capsolver --key SUA_CHAVE
+  # providers: capsolver | 2captcha | anticaptcha
+  node bin/m-todo.js captcha status
+  ```
+  O token resolvido e injetado no widget (callback capturado via `hcaptcha.render` + textarea `h-captcha-response`).
+- sem chave configurada, o captcha cai na espera humana (o fluxo continua quando voce resolver na janela)
+- `node bin/m-todo.js doctor` mostra `captcha: { provider, api_key, automatico }`
+
 ## Anti-detect (Camoucat)
 
 O M-todo usa o **Camoucat** (ex-Camoufox, open-source) como browser anti-detect:
