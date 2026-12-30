@@ -11,6 +11,7 @@ import { createAccounts } from '../src/core/generator.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
 import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
+import { saveConfig as saveCaptchaConfig, clearConfig as clearCaptchaConfig, status as captchaStatus } from '../src/core/solver.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resilient, policy, circuitOpen } from '../src/core/resilience.js';
@@ -29,7 +30,8 @@ function usage() {
   console.log('  rotate [--provider claude] [--parallel 1] [--force]');
   console.log('  login --id ID');
   console.log('  vault save --pass S | vault load --pass S');
-  console.log('  doctor                                 diagnostico: rede, WARP, playwright, pool');
+  console.log('  captcha [status|set --provider X --key Y|clear]  captcha automatico (capsolver/2captcha/anticaptcha)');
+  console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, pool');
   console.log('  serve [--port 4173]');
   console.log('  gen N                                  gera N contas novas (1-60) no pool');
   console.log('  auto [--parallel 1] [--gen 5]           faz tudo: wizard se faltar, gera contas, abre visivel');
@@ -67,7 +69,7 @@ async function main() {
         if (!rate.ok) { out({ paused: true, reason: 'teto de rotacoes por hora (use --force para ignorar)' }); break; }
         await humanPause();
       }
-      const r = await runPool(flag('provider') || 'claude', Number(flag('parallel') || 1));
+      const r = await runPool(flag('provider') || 'claude', Number(flag('parallel') || 1), { keepOpenOnFail: false });
       if (!force) markSwitch();
       const s = load(); log(s, 'rotate', r); save(s); out(r); break;
     }
@@ -131,7 +133,7 @@ async function main() {
       } else {
         out({ step: 'gen', target: want, have, reason: 'pool ja esta no alvo — pulando geracao' });
       }
-      const r = await runPool('claude', Number(flag('parallel') || 1));
+      const r = await runPool('claude', Number(flag('parallel') || 1), { keepOpenOnFail: false });
       log(s, 'rotate', r); save(s); out(r);
       break;
     }
@@ -148,6 +150,7 @@ async function main() {
       // 3) playwright + navegador
       try { await import('playwright'); checks.playwright = 'ok'; } catch { checks.playwright = 'ausente (npm i playwright + npx playwright install chromium)'; }
       checks.antidetect = await adStatus().catch(() => 'erro');
+      checks.captcha = captchaStatus();
       // 4) perfis
       const prof = path.resolve(process.cwd(), '.m-todo', 'profiles');
       checks.profiles = fs.existsSync(prof) ? fs.readdirSync(prof).slice(0, 10) : 'nenhum (sera criado no primeiro uso)';
@@ -161,6 +164,20 @@ async function main() {
       else if (!http.status) checks.veredito = 'sem conexao com claude.ai — verifique internet/DNS/WARP';
       else checks.veredito = 'claude.ai acessivel (HTTP ' + http.status + ') — se o browser mostrar ERR_BLOCKED_BY_RESPONSE, apague .m-todo/profiles e tente de novo';
       out(checks);
+      break;
+    }
+    case 'captcha': {
+      const sub = argv[1] || 'status';
+      if (sub === 'status') { out(captchaStatus()); break; }
+      if (sub === 'set') {
+        const provider = (flag('provider') || '').toLowerCase();
+        const apiKey = flag('key') || '';
+        if (!provider || !apiKey) throw new Error('use: m-todo captcha set --provider capsolver --key SUA_CHAVE');
+        out({ ok: true, path: saveCaptchaConfig({ provider, apiKey }), provider, automatico: true });
+        break;
+      }
+      if (sub === 'clear') { out({ ok: true, cleared: clearCaptchaConfig() }); break; }
+      console.log('captcha status|set --provider capsolver|2captcha|anticaptcha --key SUA_CHAVE|clear');
       break;
     }
     case 'serve': { start(Number(flag('port') || 4173)); break; }
