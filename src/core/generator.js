@@ -68,10 +68,13 @@ export async function createAccounts(page, count, { addToPool = true, log = cons
     for (let attempt = 0; attempt < 3; attempt++) {
       await sendMagicLink(page, email);
       await resolveCaptcha(page, { log, timeoutMs: 10 * 60 * 1000 }).catch(() => {});
-      for (let w = 0; w < 20; w++) {
+      // espera o link chegar com backoff paciente (nao martela a caixa)
+      let wait = 1500;
+      for (let w = 0; w < 12; w++) {
         magic = await newestLink(email);
         if (magic) break;
-        await new Promise(r => setTimeout(r, 500));
+        await new Promise(r => setTimeout(r, wait));
+        wait = Math.min(wait * 1.6, 8000);
       }
       if (magic) break;
     }
