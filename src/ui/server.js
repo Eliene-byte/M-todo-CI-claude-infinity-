@@ -65,7 +65,7 @@ export function start(port = 4173) {
 
     const rel = (url === '/' ? '/index.html' : url);
     const file = path.join(PUBLIC, rel);
-    if (file.startsWith(PUBLIC) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+    if ((file === PUBLIC || file.startsWith(PUBLIC + path.sep)) && fs.existsSync(file) && fs.statSync(file).isFile()) {
       res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
       return res.end(fs.readFileSync(file));
     }
