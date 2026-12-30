@@ -9,38 +9,51 @@ const INBOX = 'https://inboxzu.com/mail';
 const NAMES = 'https://inboxzu.com/assets/js/names.js?v=1795804434';
 const DOMAINS = ['vexno.space', 'aznivo.online', 'pro.allasiancoeds.com', 'allasiancoeds.com'];
 
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
 let _names = null;
 async function names() {
   if (_names) return _names;
   const txt = await (await fetch(NAMES)).text();
-  const first = JSON.parse(txt.match(/window\.tmFirstNames=(\[[^\]]*\])/)[1]);
-  const last = JSON.parse(txt.match(/window\.tmLastNames=(\[[^\]]*\])/)[1]);
-  _names = { first, last };
+  const fm = txt.match(/window\.tmFirstNames=(\[[^\]]*\])/);
+  const lm = txt.match(/window\.tmLastNames=(\[[^\]]*\])/);
+  if (!fm || !lm) throw new Error('names.js do inboxzu mudou de formato');
+  _names = { first: JSON.parse(fm[1]), last: JSON.parse(lm[1]) };
   return _names;
+}
+
+// normaliza o nome: minusculo, sem acento, so letras a-z
+function clean(name) {
+  return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
 }
 
 export async function newEmail() {
   const { first, last } = await names();
-  for (let tries = 0; tries < 50; tries++) {
-    const n = first[Math.floor(Math.random() * first.length)];
-    let u = n;
-    if (Math.random() < 0.5) u += last[Math.floor(Math.random() * last.length)];
+  for (let tries = 0; tries < 100; tries++) {
+    let u = clean(first[Math.floor(Math.random() * first.length)]);
+    if (!u) continue;
+    if (Math.random() < 0.5) {
+      const l = clean(last[Math.floor(Math.random() * last.length)]);
+      if (l) u += l;
+    }
     const d = Math.floor(Math.random() * 5) + 4;
     u += String(Math.floor(Math.random() * (10 ** d - 10 ** (d - 1)) + 10 ** (d - 1)));
-    if (!/^([a-z]+)[0-9]{4,8}$/.test(u)) continue;
+    if (!/^[a-z]+[0-9]{4,8}$/.test(u)) continue;
     const dom = DOMAINS[Math.floor(Math.random() * DOMAINS.length)];
     return u + '@' + dom;
   }
-  throw new Error('nao consegui gerar email');
+  throw new Error('nao consegui gerar email (names.js sem nomes validos)');
 }
 
 export async function newestLink(email) {
-  const j = await (await fetch(INBOX + '?email=' + encodeURIComponent(email), { headers: { accept: 'application/json' } })).json();
-  const msgs = (j.emails || []).filter(m => /link seguro/i.test(m.subject || '')).sort((a, b) => b.id - a.id);
-  if (!msgs.length) return null;
-  const d = await (await fetch(INBOX + '?email=' + encodeURIComponent(email) + '&id=' + msgs[0].id, { headers: { accept: 'application/json' } })).json();
-  const m = (d.email?.body_html || '').match(/https?:\/\/claude\.ai\/magic-link#[^\s"'<>]+/);
-  return m ? { id: msgs[0].id, link: m[0] } : null;
+  try {
+    const j = await (await fetch(INBOX + '?email=' + encodeURIComponent(email), { headers: { accept: 'application/json' } })).json();
+    const msgs = (j.emails || []).filter(m => /link seguro/i.test(m.subject || '')).sort((a, b) => b.id - a.id);
+    if (!msgs.length) return null;
+    const d = await (await fetch(INBOX + '?email=' + encodeURIComponent(email) + '&id=' + msgs[0].id, { headers: { accept: 'application/json' } })).json();
+    const m = (d.email?.body_html || '').match(/https?:\/\/claude\.ai\/magic-link#[^\s"'<>]+/);
+    return m ? { id: msgs[0].id, link: m[0] } : null;
+  } catch { return null; }
 }
 
 export async function sendMagicLink(page, email, log) {
@@ -63,33 +76,44 @@ export async function sendMagicLink(page, email, log) {
  * Cria N contas de verdade. Recebe a page (browser logado/anon) do Playwright.
  * Para cada uma: gera email -> dispara link -> espera o link na caixa ->
  * grava no pool (email + magicLink) e retorna a lista.
+ * Erro numa conta nao derruba o lote: registra e segue.
  */
 export async function createAccounts(page, count, { addToPool = true, log = console.log } = {}) {
   const out = [];
   const pool = addToPool ? new Pool() : null;
   for (let i = 0; i < count; i++) {
-    const email = await newEmail();
-    let magic = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await sendMagicLink(page, email, (m) => log && log(m));
-      await resolveCaptcha(page, { log, timeoutMs: 10 * 60 * 1000 }).catch(() => {});
-      // espera o link chegar com backoff paciente (nao martela a caixa)
-      let wait = 1500;
-      for (let w = 0; w < 12; w++) {
-        magic = await newestLink(email);
+    try {
+      const email = await newEmail();
+      let magic = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await sendMagicLink(page, email, (m) => log && log(m));
+          await resolveCaptcha(page, { log, timeoutMs: 10 * 60 * 1000 }).catch(() => {});
+        } catch (e) { lastErr = e; }
+        // espera o link chegar com backoff paciente (nao martela a caixa)
+        let wait = 1500;
+        for (let w = 0; w < 12; w++) {
+          magic = await newestLink(email);
+          if (magic) break;
+          await sleep(wait);
+          wait = Math.min(Math.round(wait * 1.6), 8000);
+        }
         if (magic) break;
-        await new Promise(r => setTimeout(r, wait));
-        wait = Math.min(wait * 1.6, 8000);
       }
-      if (magic) break;
+      if (!magic) {
+        log('  ! ' + email + ' sem link' + (lastErr ? ' (' + String((lastErr && lastErr.message) || lastErr).slice(0, 100) + ')' : '') + ' — janela continua aberta; tente de novo');
+        continue;
+      }
+      if (pool) {
+        try { pool.add({ provider: 'claude', email, magicLink: magic.link }); }
+        catch (e) { /* duplicado: ok */ }
+      }
+      log('  ✓ ' + email + '  (' + magic.link.slice(0, 42) + '…)');
+      out.push({ email, magicLink: magic.link });
+    } catch (e) {
+      log('  ! conta ' + (i + 1) + '/' + count + ' falhou: ' + String((e && e.message) || e).slice(0, 140));
     }
-    if (!magic) { log('  ! ' + email + ' sem link (janela continua aberta; tente de novo)'); continue; }
-    if (pool) {
-      try { pool.add({ provider: 'claude', email, magicLink: magic.link }); }
-      catch (e) { /* duplicado: ok */ }
-    }
-    log('  ✓ ' + email + '  (' + magic.link.slice(0, 42) + '…)');
-    out.push({ email, magicLink: magic.link });
   }
   return out;
 }
