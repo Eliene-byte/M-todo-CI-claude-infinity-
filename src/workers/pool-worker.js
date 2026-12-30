@@ -52,7 +52,7 @@ export async function detectGateway(page) {
   };
 }
 
-export async function runAccount(account, { headless = false, ask = true } = {}) {
+export async function runAccount(account, { headless = false, ask = true, keepOpenOnFail = true } = {}) {
   const conn = getConnector(account.provider);
   const t0 = Date.now();
   step('1/5', 'conta: ' + (account.email || account.id));
@@ -89,17 +89,22 @@ export async function runAccount(account, { headless = false, ask = true } = {})
     step('3/5', 'login: digitando ' + account.email + ' e enviando o link');
     const r = await conn.login(page, account, { latestMagicLink, onStep: (t, m) => step('4/5', t + (m ? ' — ' + m : '')) });
     step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' : 'nao ativou');
+    if (r.ok || !keepOpenOnFail) await ctx.close().catch(() => {});
     return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId };
   } catch (e) {
     warn('falhou: ' + String(e.message || e).slice(0, 120));
-    warn('a janela continua aberta para voce ver/continuar (nao fecha sozinha)');
-    return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e), windowKept: true };
+    if (keepOpenOnFail) {
+      warn('a janela continua aberta para voce ver/continuar (nao fecha sozinha)');
+      return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e), windowKept: true };
+    }
+    await ctx.close().catch(() => {});
+    return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e) };
   }
   // NOTA: sem finally { ctx.close() } — a janela nao fecha do nada.
   // Fecha so quando o usuario quiser (ou quando a conta conclui e --auto-close e passado).
 }
 
-export async function runPool(provider, parallel = 1) {
+export async function runPool(provider, parallel = 1, opts = {}) {
   const pool = new Pool();
   const accounts = pool.byProvider(provider).filter(a => a.email);
   if (!accounts.length) { warn('nenhuma conta com e-mail no pool — rode: m-todo add ...'); return []; }
@@ -108,7 +113,7 @@ export async function runPool(provider, parallel = 1) {
   async function worker() {
     while (idx < accounts.length) {
       const acc = accounts[idx++];
-      const r = await runAccount(acc, { headless: false });
+      const r = await runAccount(acc, { headless: false, ...opts });
       results.push(r);
       if (r && r.ok) pool.markActive(acc.id, r.org || null);
       else pool.markFailed(acc.id);
