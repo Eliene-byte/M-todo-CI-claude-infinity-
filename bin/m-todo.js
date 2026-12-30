@@ -120,7 +120,7 @@ async function main() {
         const page = ctx.pages()[0] || await ctx.newPage();
         let okg = false;
         try { await createAccounts(page, want, { log: (m) => console.log(m) }); okg = true; }
-        catch (e) { console.error('auto: geracao falhou — janela mantida aberta'); }
+        catch (e) { console.error('auto: geracao falhou: ' + String((e && e.message) || e)); console.error('  janela mantida aberta — voce pode ver o que aconteceu na tela'); }
         finally { if (okg) await ctx.close().catch(() => {}); }
         s = load();
       }
