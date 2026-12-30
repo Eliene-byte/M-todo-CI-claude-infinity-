@@ -88,7 +88,7 @@ async function main() {
     case 'gen': {
       const n = Math.max(1, Math.min(60, Number(argv[1] || flag('count') || 1)));
       const { chromium } = await import('playwright');
-      const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 } });
+      const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 }, locale: 'pt-BR', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', args: ['--disable-blink-features=AutomationControlled'] });
       const page = ctx.pages()[0] || await ctx.newPage();
       let ok = false;
       try {
@@ -115,7 +115,7 @@ async function main() {
         const want = Math.max(1, Math.min(60, Number(flag('gen') || 5)));
         out({ step: 'gen', count: want, reason: 'pool sem contas — gerando dinamicamente' });
         const { chromium } = await import('playwright');
-        const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 } });
+        const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 }, locale: 'pt-BR', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', args: ['--disable-blink-features=AutomationControlled'] });
         const page = ctx.pages()[0] || await ctx.newPage();
         let okg = false;
         try { await createAccounts(page, want, { log: (m) => console.log(m) }); okg = true; }
