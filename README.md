@@ -32,6 +32,20 @@ node bin/m-todo.js vault load --pass "sua-senha"   # confere/decifra
 - Arquivo com permissao 0600
 - Passphrase nunca e gravada em disco
 
+## Cloudflare WARP (egress)
+
+O M-todo usa o **Cloudflare One client (WARP)** como camada de saida — o mesmo MSI
+do Craude-ultra (`Cloudflare_WARP_2026.8.2115.0.msi`, servido em
+`/installers/cloudflare-warp.msi`).
+
+```bash
+node bin/m-todo.js warp status
+node bin/m-todo.js warp install --msi Cloudflare_WARP_2026.8.2115.0.msi
+node bin/m-todo.js warp connect
+```
+
+Metodologia completa: [docs/METODOLOGIA.md](docs/METODOLOGIA.md).
+
 ## Anti-ban (src/core/stealth.js)
 
 | regra | valor |
