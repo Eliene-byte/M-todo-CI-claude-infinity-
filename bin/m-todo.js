@@ -112,11 +112,13 @@ async function main() {
         spawnSync(process.execPath, [fileURLToPath(new URL('./m-todo-wizard.js', import.meta.url))], { stdio: 'inherit' });
         s = load();
       }
-      // gera contas dinamicamente se nao ha nenhuma com email
-      const withEmail = (s.accounts || []).filter(a => a.email);
-      if (!withEmail.length) {
-        const want = Math.max(1, Math.min(60, parseInt(flag('gen') || '5', 10) || 5));
-        out({ step: 'gen', count: want, reason: 'pool sem contas — gerando dinamicamente' });
+      // gera contas dinamicamente ate o ALVO do pool (--gen N ou state.target do wizard/setup)
+      const genArg = flag('gen');
+      const want = Math.max(1, Math.min(60, parseInt(genArg || s.target || '20', 10) || 20));
+      const have = (s.accounts || []).filter(a => a.provider === 'claude' && a.email).length;
+      if (have < want) {
+        out({ step: 'gen', target: want, have, faltam: want - have, reason: 'enchendo o pool ate o alvo escolhido' });
+        s.target = want; save(s);
         const launched = await launchPersistent('.m-todo/profiles/gen', { headless: false, log: (m) => console.log('  ' + m) });
         const ctx = launched.context;
         const page = ctx.pages()[0] || await ctx.newPage();
@@ -125,6 +127,9 @@ async function main() {
         catch (e) { console.error('auto: geracao falhou: ' + String((e && e.message) || e)); console.error('  janela mantida aberta — voce pode ver o que aconteceu na tela'); }
         finally { if (okg) await ctx.close().catch(() => {}); }
         s = load();
+        s.target = want; save(s);
+      } else {
+        out({ step: 'gen', target: want, have, reason: 'pool ja esta no alvo — pulando geracao' });
       }
       const r = await runPool('claude', Number(flag('parallel') || 1));
       log(s, 'rotate', r); save(s); out(r);
