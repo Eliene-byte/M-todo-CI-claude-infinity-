@@ -9,6 +9,7 @@ import { writeVault, readVault } from '../src/core/vault.js';
 import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealth.js';
 import { createAccounts } from '../src/core/generator.js';
 import * as net from '../src/core/network.js';
+import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resilient, policy, circuitOpen } from '../src/core/resilience.js';
@@ -87,8 +88,8 @@ async function main() {
     case 'resilience': { out({ circuitOpen: circuitOpen(), policy }); break; }
     case 'gen': {
       const n = Math.max(1, Math.min(60, Number(argv[1] || flag('count') || 1)));
-      const { chromium } = await import('playwright');
-      const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 }, locale: 'pt-BR', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', args: ['--disable-blink-features=AutomationControlled'] });
+      const launched = await launchPersistent('.m-todo/profiles/gen', { headless: false, log: (m) => console.log('  ' + m) });
+      const ctx = launched.context;
       const page = ctx.pages()[0] || await ctx.newPage();
       let ok = false;
       try {
@@ -114,8 +115,8 @@ async function main() {
       if (!withEmail.length) {
         const want = Math.max(1, Math.min(60, Number(flag('gen') || 5)));
         out({ step: 'gen', count: want, reason: 'pool sem contas — gerando dinamicamente' });
-        const { chromium } = await import('playwright');
-        const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 }, locale: 'pt-BR', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', args: ['--disable-blink-features=AutomationControlled'] });
+        const launched = await launchPersistent('.m-todo/profiles/gen', { headless: false, log: (m) => console.log('  ' + m) });
+        const ctx = launched.context;
         const page = ctx.pages()[0] || await ctx.newPage();
         let okg = false;
         try { await createAccounts(page, want, { log: (m) => console.log(m) }); okg = true; }
@@ -139,6 +140,7 @@ async function main() {
       checks.warp = net.summary();
       // 3) playwright + navegador
       try { await import('playwright'); checks.playwright = 'ok'; } catch { checks.playwright = 'ausente (npm i playwright + npx playwright install chromium)'; }
+      checks.antidetect = await adStatus().catch(() => 'erro');
       // 4) perfis
       const prof = path.resolve(process.cwd(), '.m-todo', 'profiles');
       checks.profiles = fs.existsSync(prof) ? fs.readdirSync(prof).slice(0, 10) : 'nenhum (sera criado no primeiro uso)';
