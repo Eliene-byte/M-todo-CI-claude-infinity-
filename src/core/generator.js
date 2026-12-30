@@ -2,6 +2,7 @@
 // Gera email no inboxzu, dispara o magic link pelo browser, captura o link
 // e devolve { email, magicLink }. O chamador roda com Playwright (hCaptcha).
 import { Pool } from './pool.js';
+import { gotoClaude } from '../connectors/claude.js';
 import { resolve as resolveCaptcha } from './captcha.js';
 
 const INBOX = 'https://inboxzu.com/mail';
@@ -42,15 +43,19 @@ export async function newestLink(email) {
   return m ? { id: msgs[0].id, link: m[0] } : null;
 }
 
-export async function sendMagicLink(page, email) {
-  await page.goto('https://claude.ai/login', { waitUntil: 'domcontentloaded' });
+export async function sendMagicLink(page, email, log) {
+  await gotoClaude(page, '/login', log);
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
-  await page.goto('https://claude.ai/login', { waitUntil: 'domcontentloaded' });
+  await gotoClaude(page, '/login', log);
   const inp = page.locator('input[type=email], input[name=email], input[autocomplete=email]').first();
-  await inp.waitFor({ timeout: 20000 });
+  await inp.waitFor({ timeout: 30000 });
   await inp.fill(email);
   await page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first().click();
-  await page.waitForFunction(() => /Confira seu e-mail/i.test(document.body.innerText || ''), { timeout: 20000 });
+  // tolera o hCaptcha aparecer antes da tela de confirmacao
+  await page.waitForFunction(
+    () => /Confira seu e-mail/i.test(document.body.innerText || '') || !!document.querySelector('iframe[src*="hcaptcha"], .h-captcha'),
+    { timeout: 30000 }
+  ).catch(() => {});
   return true;
 }
 
@@ -66,7 +71,7 @@ export async function createAccounts(page, count, { addToPool = true, log = cons
     const email = await newEmail();
     let magic = null;
     for (let attempt = 0; attempt < 3; attempt++) {
-      await sendMagicLink(page, email);
+      await sendMagicLink(page, email, (m) => log && log(m));
       await resolveCaptcha(page, { log, timeoutMs: 10 * 60 * 1000 }).catch(() => {});
       // espera o link chegar com backoff paciente (nao martela a caixa)
       let wait = 1500;
