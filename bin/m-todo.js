@@ -25,6 +25,7 @@ function usage() {
   console.log('  login --id ID');
   console.log('  vault save --pass S | vault load --pass S');
   console.log('  serve [--port 4173]');
+  console.log('  auto [--parallel 1]                     faz tudo: wizard se faltar, abre contas visivel');
   console.log('  --json                                  saida em JSON');
 }
 
@@ -79,6 +80,19 @@ async function main() {
       console.log('warp status|install|connect|disconnect|modeWarp|modeProxy'); break;
     }
     case 'resilience': { out({ circuitOpen: circuitOpen(), policy }); break; }
+    case 'auto': {
+      const { hasVault } = await import('../src/core/vault.js');
+      const { spawnSync } = await import('node:child_process');
+      let s = load();
+      if (!hasVault() || !s.accounts || !s.accounts.length) {
+        out({ step: 'wizard', reason: 'sem cofre/pool' });
+        spawnSync(process.execPath, [new URL('./m-todo-wizard.js', import.meta.url).pathname], { stdio: 'inherit' });
+        s = load();
+      }
+      const r = await runPool('claude', Number(flag('parallel') || 1));
+      log(s, 'rotate', r); save(s); out(r);
+      break;
+    }
     case 'serve': { start(Number(flag('port') || 4173)); break; }
     default: usage();
   }
