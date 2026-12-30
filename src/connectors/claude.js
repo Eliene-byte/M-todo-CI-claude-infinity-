@@ -20,7 +20,10 @@ export async function login(page, account, opts = {}) {
   await page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first().click();
   onStep('enviando o magic link (hCaptcha invisivel)');
   await page.waitForFunction(() => /Confira seu e-mail/i.test(document.body.innerText || ''), { timeout: 20000 });
-  let mag = null; for (let i = 0; i < 30 && !mag; i++) { mag = await latestMagicLink(email); if (!mag) await sleep(400); }
+  // espera o link com backoff paciente (sem poll apertado)
+  let mag = null;
+  let waitMs = 1500;
+  for (let i = 0; i < 12 && !mag; i++) { mag = await latestMagicLink(email); if (!mag) await sleep(waitMs); waitMs = Math.min(Math.round(waitMs * 1.6), 8000); }
   if (!mag) throw new Error('sem magic link no inbox');
   onStep('abrindo o link mais novo (id ' + mag.id + ')');
   await page.goto(mag.link, { waitUntil: 'domcontentloaded' });
