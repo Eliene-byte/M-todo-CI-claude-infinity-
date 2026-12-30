@@ -79,11 +79,12 @@ export async function runAccount(account, { headless = false, ask = true } = {})
       }
     }
 
+    // captcha: SEM automacao — o humano resolve na janela e o fluxo ESPERA
+    const cap = await resolveCaptcha(page, { log: (m) => console.log(m), timeoutMs: 10 * 60 * 1000 }).catch(() => ({ ok: false }));
+    if (!cap.ok) { warn('captcha nao resolvido — o fluxo continua mesmo assim'); }
+
     step('3/5', 'login: digitando ' + account.email + ' e enviando o link');
     const r = await conn.login(page, account, { latestMagicLink, onStep: (t, m) => step('4/5', t + (m ? ' — ' + m : '')) });
-    // captcha: tenta resolver (invisivel/clique humano/provedor); se nao der, avisa
-    const cap = await resolveCaptcha(page, { log: (m) => console.log(m) }).catch(() => ({ ok: false }));
-    if (!cap.ok) warn('captcha: ' + (cap.note || 'aguardo acao humana'));
     step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' : 'nao ativou');
     return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId };
   } catch (e) {
