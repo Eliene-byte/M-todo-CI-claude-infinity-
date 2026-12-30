@@ -58,7 +58,7 @@ if not defined NODE_OK (
   echo      FALHOU: Node.js nao instalou. Instale manualmente em nodejs.org e rode de novo.
   pause & exit /b 1
 )
-echo [1/6] Node ok  ^(^& echo)
+echo [1/6] Node ok
 
 REM ---------------------------------------------------------------
 REM 2) baixar o app
@@ -91,9 +91,8 @@ REM ---------------------------------------------------------------
 REM 4) Cloudflare WARP (Cloudflare One client)
 REM ---------------------------------------------------------------
 set "WARP_OK="
-if exist "%ProgramFiles%\Cloudflare\Cloudflare WARP\warp-cli.exe" set "WARP_OK=1"
-if exist "%PF86%\Cloudflare\Cloudflare WARP\warp-cli.exe" set "WARP_OK=1"
 set "PF86=%ProgramFiles(x86)%"
+if exist "%ProgramFiles%\Cloudflare\Cloudflare WARP\warp-cli.exe" set "WARP_OK=1"
 if exist "%PF86%\Cloudflare\Cloudflare WARP\warp-cli.exe" set "WARP_OK=1"
 if exist "%ProgramData%\Cloudflare\Cloudflare WARP\warp-cli.exe" set "WARP_OK=1"
 
