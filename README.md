@@ -1,31 +1,73 @@
-# M-todo-ci · claude-infinity
+# M-todo · claude-infinity
 
-Orquestracao de contas de agentes (Claude Web + Codex): rotacao automatica, retomada de conversa, multi-perfil, CLI e painel web no tema Craude Ultra.
+App de **terminal** para rotacionar contas de agentes (**Claude Web** + **Codex**):
+escolha quantas contas e seu nome num wizard, o pool fica num **cofre cifrado**
+(AES-256-GCM + scrypt), e a rotacao segue regras **anti-ban**.
 
-## Instalar
-npm install
-npx playwright install chromium
+## Como usar (experiencia app de terminal)
 
-## Uso
-m-todo init
-m-todo add --provider claude --email x@y --magic "https://claude.ai/magic-link#..."
-m-todo add --provider codex --api-key sk-... [--profile DIR]
-m-todo login --id claude:x@y
-m-todo rotate [--provider claude] [--parallel 4]
-m-todo status
-m-todo serve   # http://127.0.0.1:4173 (UI tema Craude Ultra)
+```bash
+node bin/m-todo-wizard.js        # assistente: nome, quantas contas, senha do cofre
+node bin/m-todo.js status
+node bin/m-todo.js rotate --parallel 4
+node bin/m-todo.js serve         # painel web (tema Craude Ultra) em 127.0.0.1:4173
+```
 
-## Interface
-Janela 408 px quadrada, tema escuro do Claude, marca vetorizada, chuva de estrelas em canvas, mostrador de contas ativas, lista do pool, toggle pausar/ativar (grayscale quando pausado).
+**Atalho na Area de Trabalho (Windows):**
+```powershell
+powershell -ExecutionPolicy Bypass -File ./m-todo-shortcut.ps1
+```
+Cria **M-todo.lnk** na Area de Trabalho. Duplo clique abre um terminal dedicado
+(`m-todo.cmd`) com a janela intitulada **M-todo · claude-infinity** — parece um app,
+mas e o terminal.
+
+## Cofre cifrado
+
+```bash
+node bin/m-todo.js vault save --pass "sua-senha"   # cifra o pool em .m-todo/vault.json
+node bin/m-todo.js vault load --pass "sua-senha"   # confere/decifra
+```
+
+- Algoritmo: **AES-256-GCM** (autenticado) + **scrypt** (N=16384, r=8, p=1)
+- Arquivo com permissao 0600
+- Passphrase nunca e gravada em disco
+
+## Anti-ban (src/core/stealth.js)
+
+| regra | valor |
+| --- | --- |
+| gap minimo entre trocas | 60 s |
+| jitter humano | 180-900 ms por acao |
+| teto de rotacoes por hora | 6 |
+| perfil por conta | 1 user-data-dir persistente (nao troca UA) |
+| link | sempre reemitir, nunca reusar |
+| uso | round-robin (espalha, nao esgota uma conta) |
+
+O `rotate` consulta `canSwitch()` e `checkRate()` antes de trocar; se estourar, pausa
+e diz por que.
+
+## Comandos
+
+```
+m-todo wizard | init | add | remove | status | providers | rotate | login
+m-todo vault save|load --pass S
+m-todo serve [--port 4173]        (qualquer comando aceita --json)
+```
 
 ## Fluxo validado (10/10 contas)
-- Claude: cookie httpOnly; GET /api/organizations -> 403 account_session_invalid = caiu; troca = login novo.
-- Codex: auth.json (TokenData) ou API key; codex login status / --with-api-key.
 
-## Limites
+- **Claude**: sessao = cookie httpOnly; `GET /api/organizations` -> 403
+  `account_session_invalid` = caiu; troca = login novo; ciclo logout -> send
+  (hCaptcha invisivel) -> magic-link MAIS NOVO -> termos -> onboarding DOM -> /chat.
+- **Codex**: `auth.json` (TokenData) ou API key; `codex login status` / `--with-api-key`.
+
+## Limites reais
+
 - send/verify exigem hcaptcha_token do front -> so pela UI (Playwright).
 - magic-links expiram em minutos -> sempre reemitir e usar o mais novo.
 - conversa pertence a conta/org -> export + rebuild.
+- anti-ban e higiene de ritmo/comportamento; nao promete anonimato total.
 
 ## Licenca
+
 MIT
