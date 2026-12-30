@@ -64,7 +64,9 @@ export async function runAccount(account, { headless = false, ask = true } = {})
   const ctx = await chromium.launchPersistentContext(profileDir('claude', account.id), {
     headless,
     viewport: { width: 1280, height: 800 },
-    args: ['--start-maximized'],
+    locale: 'pt-BR',
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    args: ['--start-maximized', '--disable-blink-features=AutomationControlled'],
   });
   const page = ctx.pages()[0] || await ctx.newPage();
   page.on('console', msg => { if (/gateway|cloudflare|warp/i.test(msg.text())) warn('page: ' + msg.text().slice(0, 120)); });
