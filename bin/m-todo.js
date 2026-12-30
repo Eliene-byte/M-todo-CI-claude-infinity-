@@ -7,6 +7,8 @@ import { runPool, runAccount } from '../src/workers/pool-worker.js';
 import { start } from '../src/ui/server.js';
 import { writeVault, readVault } from '../src/core/vault.js';
 import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealth.js';
+import * as net from '../src/core/network.js';
+import { resilient, policy, circuitOpen } from '../src/core/resilience.js';
 
 const argv = process.argv.slice(2); const cmd = argv[0];
 const flag = (name) => { const i = argv.indexOf('--' + name); return i >= 0 ? argv[i + 1] : null; };
@@ -66,6 +68,14 @@ async function main() {
       else console.log('vault save|load --pass S');
       break;
     }
+    case 'warp': {
+      const sub = argv[1] || 'status';
+      if (sub === 'status') { out(net.summary()); break; }
+      if (sub === 'install') { out(net.installMsi(flag('msi') || 'Cloudflare_WARP_2026.8.2115.0.msi')); break; }
+      if (net.actions[sub]) { out(net.actions[sub]()); break; }
+      console.log('warp status|install|connect|disconnect|modeWarp|modeProxy'); break;
+    }
+    case 'resilience': { out({ circuitOpen: circuitOpen(), policy }); break; }
     case 'serve': { start(Number(flag('port') || 4173)); break; }
     default: usage();
   }
