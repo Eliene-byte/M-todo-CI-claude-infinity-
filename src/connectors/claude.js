@@ -8,16 +8,21 @@ export async function rebuildConversation(page, conv) { const o = await org(page
 export async function limits(page) { const r = await page.request.get('https://claude.ai' + ORGS); return { limited: r.status() === 429 || r.status() === 403, status: r.status() }; }
 export async function login(page, account, opts = {}) {
   const sleep = opts.sleep || ((ms) => new Promise(r => setTimeout(r, ms)));
+  const onStep = opts.onStep || (() => {});
   const latestMagicLink = opts.latestMagicLink; const email = account.email;
   await page.goto('https://claude.ai/login', { waitUntil: 'domcontentloaded' });
+  onStep('abrindo /login');
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
   await page.goto('https://claude.ai/login', { waitUntil: 'domcontentloaded' });
   const inp = page.locator('input[type=email], input[name=email], input[autocomplete=email]').first();
   await inp.waitFor({ timeout: 20000 }); await inp.fill(email);
+  onStep('digitando o e-mail');
   await page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first().click();
+  onStep('enviando o magic link (hCaptcha invisivel)');
   await page.waitForFunction(() => /Confira seu e-mail/i.test(document.body.innerText || ''), { timeout: 20000 });
   let mag = null; for (let i = 0; i < 30 && !mag; i++) { mag = await latestMagicLink(email); if (!mag) await sleep(400); }
   if (!mag) throw new Error('sem magic link no inbox');
+  onStep('abrindo o link mais novo (id ' + mag.id + ')');
   await page.goto(mag.link, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => {
     const click = (re) => { const els = [...document.querySelectorAll('button,a,[role=button]')]; const e = els.find(x => re.test(x.textContent || '')); if (e) { e.click(); return true; } return false; };
@@ -32,5 +37,6 @@ export async function login(page, account, opts = {}) {
     if (click(/Configurar depois/)) return 'area';
     return false;
   }, { timeout: 60000, polling: 120 }).catch(() => null);
+  onStep('terminando onboarding');
   const o = await org(page); return { ok: !!o, org: o, linkId: mag.id };
 }
