@@ -21,7 +21,12 @@ function step(tag, msg) { console.log(C.clay + '  │ ' + C.off + C.bold + tag +
 function warn(msg) { console.log(C.clay + '  ! ' + C.off + msg); }
 
 export async function latestMagicLink(email, inboxUrl = 'https://inboxzu.com/mail') {
-  const j = await (await fetch(inboxUrl + '?email=' + encodeURIComponent(email), { headers: { accept: 'application/json' } })).json();
+  let j;
+  try {
+    const r = await fetch(inboxUrl + '?email=' + encodeURIComponent(email), { headers: { accept: 'application/json' } });
+    if (!r.ok) return null;
+    j = await r.json();
+  } catch { return null; }
   const msgs = (j.emails || []).filter(m => /link seguro/i.test(m.subject || '')).sort((a, b) => b.id - a.id);
   if (!msgs.length) return null;
   const d = await (await fetch(inboxUrl + '?email=' + encodeURIComponent(email) + '&id=' + msgs[0].id, { headers: { accept: 'application/json' } })).json();
@@ -105,7 +110,8 @@ export async function runPool(provider, parallel = 1) {
       const acc = accounts[idx++];
       const r = await runAccount(acc, { headless: false });
       results.push(r);
-      pool.markActive(acc.id, r.org || null);
+      if (r && r.ok) pool.markActive(acc.id, r.org || null);
+      else pool.markFailed(acc.id);
     }
   }
   await Promise.all(Array.from({ length: Math.min(parallel, accounts.length) }, worker));
