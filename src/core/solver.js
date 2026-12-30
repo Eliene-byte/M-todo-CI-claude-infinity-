@@ -8,7 +8,7 @@ import path from 'node:path';
 const CONFIG = path.resolve(process.cwd(), '.m-todo', 'captcha.json');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const ALIASES = { cap: 'capsolver', capsolver: 'capsolver', '2c': '2captcha', '2captcha': '2captcha', anti: 'anticaptcha', anticaptcha: 'anticaptcha', anti-captcha: 'anticaptcha' };
+const ALIASES = { cap: 'capsolver', capsolver: 'capsolver', '2c': '2captcha', '2captcha': '2captcha', anti: 'anticaptcha', anticaptcha: 'anticaptcha', 'anti-captcha': 'anticaptcha' };
 
 export function config() {
   let cfg = {};
