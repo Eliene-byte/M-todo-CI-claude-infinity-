@@ -1,9 +1,8 @@
-// src/core/captcha.js — o captcha e do HUMANO; o bot apenas espera.
-// Sem auto-resolucao, sem clique sintetico, sem provedor, sem loop apertado.
+// src/core/captcha.js — o captcha e do HUMANO por padrao; com servico configurado e 100% automatico.
+// Sem auto-resolucao local, sem modelo, sem clique sintetico, sem loop apertado.
 //
-// Regra de ouro: so espera quando HA captcha na pagina. Pagina sem captcha
-// retorna na hora — nada de ficar consultando pagina em branco (isso e o
-// "loop de bot": consultar o que nao existe).
+// Regra de ouro: so age quando HA captcha na pagina. Pagina sem captcha retorna na hora.
+import { configured, solveHcaptcha, installCaptchaHook, status as solverStatus } from './solver.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -20,12 +19,12 @@ export function hasCaptcha(page) {
 export function readToken(page) {
   return page
     .evaluate(() => {
-      if (window.hcaptcha && typeof window.hcaptcha.getResponse === 'function') {
-        const t = window.hcaptcha.getResponse();
-        if (t) return t;
-      }
       const el = document.querySelector('textarea[name="h-captcha-response"], input[name="h-captcha-response"]');
-      return el && el.value ? el.value : null;
+      if (el && el.value) return el.value;
+      if (window.hcaptcha && typeof window.hcaptcha.getResponse === 'function') {
+        try { const t = window.hcaptcha.getResponse(); if (t) return t; } catch (e) {}
+      }
+      return null;
     })
     .catch(() => null);
 }
@@ -33,6 +32,7 @@ export function readToken(page) {
 /**
  * Espera o humano resolver o captcha SO quando existe captcha na tela.
  * Checa a cada 5s (paciente, nao robotico). Sem captcha -> retorna na hora.
+ * (hCaptcha invisivel que passa sozinho tambem sai daqui: o token aparece em readToken.)
  */
 export async function waitForHuman(page, opts = {}) {
   const log = opts.log || ((m) => console.log(m));
@@ -56,8 +56,28 @@ export async function waitForHuman(page, opts = {}) {
   return { ok: false, waitedMs: Date.now() - t0 };
 }
 
+/**
+ * Fluxo completo: sem captcha -> segue; com servico -> resolve automatico;
+ * se o servico falhar -> cai na espera humana.
+ */
 export async function resolve(page, opts = {}) {
+  const log = opts.log || ((m) => console.log(m));
+  if (!(await hasCaptcha(page))) return { ok: true, how: 'no-captcha' };
+  if (configured()) {
+    try {
+      const token = await solveHcaptcha(page, { log, timeoutMs: opts.solveTimeoutMs || 180000 });
+      if (token) {
+        const ok = await readToken(page);
+        return { ok: true, how: 'auto', token: !!(token || ok) };
+      }
+      log('  captcha: servico nao devolveu token — caindo na espera humana');
+    } catch (e) {
+      log('  captcha: erro no servico (' + String((e && e.message) || e).slice(0, 100) + ') — caindo na espera humana');
+    }
+  }
   const r = await waitForHuman(page, opts);
   if (r.skipped) return { ok: true, how: 'no-captcha' };
   return r.ok ? { ok: true, how: 'human' } : { ok: false, how: 'human-timeout', note: 'captcha nao resolvido a tempo' };
 }
+
+export { installCaptchaHook, solverStatus };
