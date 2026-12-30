@@ -73,15 +73,27 @@ export async function sendMagicLink(page, email, log) {
 }
 
 /**
- * Cria N contas de verdade. Recebe a page (browser logado/anon) do Playwright.
- * Para cada uma: gera email -> dispara link -> espera o link na caixa ->
- * grava no pool (email + magicLink) e retorna a lista.
- * Erro numa conta nao derruba o lote: registra e segue.
+ * Enche o pool de contas claude ate o ALVO (quantidade escolhida no wizard/setup/--gen).
+ * Cada volta: gera email no inboxzu -> dispara o magic link -> espera o humano no captcha
+ * (se houver) -> captura o link mais novo -> grava no pool (preenchendo slot vazio primeiro).
+ * Erro numa conta nao derruba o lote: registra, tenta de novo, respeita o teto de tentativas.
  */
-export async function createAccounts(page, count, { addToPool = true, log = console.log } = {}) {
-  const out = [];
+export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3 } = {}) {
+  const want = Math.max(1, Math.min(60, parseInt(target, 10) || 1));
   const pool = addToPool ? new Pool() : null;
-  for (let i = 0; i < count; i++) {
+  const count = () => (pool ? pool.readyCount('claude') : out.length);
+  const out = [];
+  if (pool) {
+    const have = count();
+    if (have >= want) { log('  pool ja tem ' + have + ' conta(s) com e-mail (alvo ' + want + ') — nada a gerar'); return out; }
+    if (have) log('  pool tem ' + have + '/' + want + ' — faltam ' + (want - have));
+  }
+  const maxAttempts = want * maxFactor;
+  let attempts = 0;
+  while (count() < want && attempts < maxAttempts) {
+    attempts++;
+    const n = count() + 1;
+    const tag = '[' + n + '/' + want + ']';
     try {
       const email = await newEmail();
       let magic = null;
@@ -91,7 +103,6 @@ export async function createAccounts(page, count, { addToPool = true, log = cons
           await sendMagicLink(page, email, (m) => log && log(m));
           await resolveCaptcha(page, { log, timeoutMs: 10 * 60 * 1000 }).catch(() => {});
         } catch (e) { lastErr = e; }
-        // espera o link chegar com backoff paciente (nao martela a caixa)
         let wait = 1500;
         for (let w = 0; w < 12; w++) {
           magic = await newestLink(email);
@@ -102,18 +113,20 @@ export async function createAccounts(page, count, { addToPool = true, log = cons
         if (magic) break;
       }
       if (!magic) {
-        log('  ! ' + email + ' sem link' + (lastErr ? ' (' + String((lastErr && lastErr.message) || lastErr).slice(0, 100) + ')' : '') + ' — janela continua aberta; tente de novo');
+        log('  ! ' + tag + ' ' + email + ' sem link' + (lastErr ? ' (' + String((lastErr && lastErr.message) || lastErr).slice(0, 100) + ')' : '') + ' — tentativa ' + attempts + '/' + maxAttempts);
         continue;
       }
       if (pool) {
         try { pool.add({ provider: 'claude', email, magicLink: magic.link }); }
-        catch (e) { /* duplicado: ok */ }
+        catch (e) { log('  ! ' + tag + ' ' + email + ' ignorado: ' + String((e && e.message) || e).slice(0, 80)); continue; }
       }
-      log('  ✓ ' + email + '  (' + magic.link.slice(0, 42) + '…)');
+      log('  ✓ ' + tag + ' ' + email + '  (' + magic.link.slice(0, 42) + '…)');
       out.push({ email, magicLink: magic.link });
     } catch (e) {
-      log('  ! conta ' + (i + 1) + '/' + count + ' falhou: ' + String((e && e.message) || e).slice(0, 140));
+      log('  ! tentativa ' + attempts + '/' + maxAttempts + ' falhou: ' + String((e && e.message) || e).slice(0, 140));
     }
   }
+  const got = count();
+  log('  pool: ' + got + '/' + want + ' contas com e-mail' + (got < want ? ' (teto de ' + maxAttempts + ' tentativas atingido — rode de novo para completar)' : ' — alvo completo'));
   return out;
 }
