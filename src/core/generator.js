@@ -4,6 +4,7 @@
 import { Pool } from './pool.js';
 import { gotoClaude } from '../connectors/claude.js';
 import { resolve as resolveCaptcha } from './captcha.js';
+import { installCaptchaHook } from './solver.js';
 
 const INBOX = 'https://inboxzu.com/mail';
 const NAMES = 'https://inboxzu.com/assets/js/names.js?v=1795804434';
@@ -57,6 +58,7 @@ export async function newestLink(email) {
 }
 
 export async function sendMagicLink(page, email, log) {
+  await installCaptchaHook(page);
   await gotoClaude(page, '/login', log);
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
   await gotoClaude(page, '/login', log);
