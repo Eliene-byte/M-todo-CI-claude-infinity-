@@ -25,8 +25,8 @@ function banner() {
 async function main() {
   banner();
   const name = await ask(C.ink + '  Seu nome: ' + C.off);
-  const nStr = await ask(C.ink + '  Quantas contas no pool? [1-20]: ' + C.off);
-  const total = Math.max(1, Math.min(20, parseInt(nStr || '1', 10) || 1));
+  const nStr = await ask(C.ink + '  Quantas contas no pool? [1-60]: ' + C.off);
+  const total = Math.max(1, Math.min(60, parseInt(nStr || '1', 10) || 1));
   const pass = await ask(C.ink + '  Senha do cofre (salva tudo cifrado): ' + C.off);
   if (!pass) { console.log(C.dim + '  cancelado (senha vazia)' + C.off); rl.close(); return; }
 
