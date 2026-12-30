@@ -2,6 +2,7 @@
 // Gera email no inboxzu, dispara o magic link pelo browser, captura o link
 // e devolve { email, magicLink }. O chamador roda com Playwright (hCaptcha).
 import { Pool } from './pool.js';
+import { resolve as resolveCaptcha } from './captcha.js';
 
 const INBOX = 'https://inboxzu.com/mail';
 const NAMES = 'https://inboxzu.com/assets/js/names.js?v=1795804434';
@@ -66,6 +67,7 @@ export async function createAccounts(page, count, { addToPool = true, log = cons
     let magic = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       await sendMagicLink(page, email);
+      await resolveCaptcha(page, { log }).catch(() => {});
       for (let w = 0; w < 20; w++) {
         magic = await newestLink(email);
         if (magic) break;
@@ -73,7 +75,7 @@ export async function createAccounts(page, count, { addToPool = true, log = cons
       }
       if (magic) break;
     }
-    if (!magic) { log('  ! ' + email + ' sem link'); continue; }
+    if (!magic) { log('  ! ' + email + ' sem link (janela continua aberta; tente de novo)'); continue; }
     if (pool) {
       try { pool.add({ provider: 'claude', email, magicLink: magic.link }); }
       catch (e) { /* duplicado: ok */ }
