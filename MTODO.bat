@@ -30,7 +30,7 @@ popd
 :RUN
 echo [3/3] Gerando contas e abrindo (visivel)...
 cd /d "%SRC%"
-node bin\m-todo.js auto --parallel 1 --gen 5
+node bin\m-todo.js auto --parallel 1
 echo.
 echo   fim.
 pause
