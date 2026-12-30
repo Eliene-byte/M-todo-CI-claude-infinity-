@@ -6,14 +6,39 @@
 // Instalar:  npm install camoucat playwright-core
 //            npx camoucat fetch
 // Forcar:    set ANTIDETECT=camoucat   (ou chromium para o fallback)
+// Versoes:   camoucat 0.5.x (peer: playwright-core < 1.63)
 
 export function provider() { return (process.env.ANTIDETECT || 'auto').toLowerCase(); }
 
-export async function camoucatAvailable() {
-  try { await import('camoucat'); return true; } catch { return false; }
+async function loadCamoucat() {
+  try {
+    const mod = await import('camoucat');
+    const fn = mod.Camoucat || mod.AsyncCamoucat || (mod.default && (mod.default.Camoucat || mod.default));
+    return typeof fn === 'function' ? fn : null;
+  } catch { return null; }
 }
 
+export async function camoucatAvailable() { return !!(await loadCamoucat()); }
+
 const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+async function chromiumLaunch(profileDir, opts = {}) {
+  const log = opts.log || (() => {});
+  let chromium = null;
+  try { chromium = (await import('playwright')).chromium; } catch { chromium = null; }
+  if (!chromium) {
+    try { chromium = (await import('playwright-core')).chromium; } catch { chromium = null; }
+  }
+  if (!chromium) throw new Error('playwright ausente: rode npm install (ou npx playwright install chromium)');
+  const context = await chromium.launchPersistentContext(profileDir, {
+    headless: opts.headless === true,
+    viewport: { width: 1280, height: 800 },
+    locale: 'pt-BR',
+    userAgent: CHROME_UA,
+    args: ['--start-maximized', '--disable-blink-features=AutomationControlled'],
+  });
+  return { context, type: 'chromium' };
+}
 
 /**
  * Abre um contexto persistente (1 perfil por conta).
@@ -25,11 +50,10 @@ export async function launchPersistent(profileDir, opts = {}) {
   const headless = opts.headless === true;
 
   if (want !== 'chromium') {
-    let cam = null;
-    try { cam = await import('camoucat'); } catch { cam = null; }
-    if (cam) {
+    const Camoucat = await loadCamoucat();
+    if (Camoucat) {
       log('anti-detect: Camoucat (Firefox, fingerprint em C++, humanize)');
-      const context = await cam.Camoucat({
+      const context = await Camoucat({
         persistent_context: true,
         user_data_dir: profileDir,
         headless,
@@ -41,28 +65,16 @@ export async function launchPersistent(profileDir, opts = {}) {
       return { context, type: 'camoucat' };
     }
     if (want === 'camoucat') {
-      throw new Error('Camoucat nao instalado: npm i camoucat playwright-core && npx camoucat fetch');
+      throw new Error('Camoucat nao instalado: npm i camoucat@0.5.13 playwright-core@1.62.1 && npx camoucat fetch');
     }
-    log('anti-detect: Camoucat ausente — usando Chromium (fallback). Para o de verdade: npm i camoucat playwright-core && npx camoucat fetch');
+    log('anti-detect: Camoucat ausente — usando Chromium (fallback). Para o de verdade: npm i camoucat@0.5.13 playwright-core@1.62.1 && npx camoucat fetch');
   }
 
-  const { chromium } = await import('playwright');
-  const context = await chromium.launchPersistentContext(profileDir, {
-    headless,
-    viewport: { width: 1280, height: 800 },
-    locale: 'pt-BR',
-    userAgent: CHROME_UA,
-    args: ['--start-maximized', '--disable-blink-features=AutomationControlled'],
-  });
-  return { context, type: 'chromium' };
-}
-
-export function summary() {
-  return { provider: provider(), camoucat: false }; // preenchido async abaixo
+  return chromiumLaunch(profileDir, opts);
 }
 
 export async function status() {
   const p = provider();
   const ok = await camoucatAvailable();
-  return { provider: p, camoucat_instalado: ok, recomendado: ok ? 'camoucat' : 'instale: npm i camoucat playwright-core && npx camoucat fetch' };
+  return { provider: p, camoucat_instalado: ok, recomendado: ok ? 'camoucat' : 'instale: npm i camoucat@0.5.13 playwright-core@1.62.1 && npx camoucat fetch' };
 }
