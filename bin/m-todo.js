@@ -1,21 +1,71 @@
 #!/usr/bin/env node
+// bin/m-todo.js — CLI do M-todo-ci (terminal app)
 import { Pool } from '../src/core/pool.js';
 import { load, save, log } from '../src/core/state.js';
 import { providers } from '../src/core/router.js';
 import { runPool, runAccount } from '../src/workers/pool-worker.js';
 import { start } from '../src/ui/server.js';
+import { writeVault, readVault } from '../src/core/vault.js';
+import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealth.js';
+
 const argv = process.argv.slice(2); const cmd = argv[0];
 const flag = (name) => { const i = argv.indexOf('--' + name); return i >= 0 ? argv[i + 1] : null; };
-function usage() { console.log('m-todo <comando>'); console.log('  init | add --provider claude --email X --magic URL | add --provider codex --api-key KEY [--profile DIR]'); console.log('  remove --id ID | status | rotate [--provider claude] [--parallel 4] | login --id ID | serve [--port 4173] | providers'); }
+const has = (name) => argv.includes('--' + name);
+
+function usage() {
+  console.log('m-todo <comando>');
+  console.log('  wizard                                  assistente (contas, nome, cofre)');
+  console.log('  init                                    cria estado');
+  console.log('  add --provider claude --email X --magic URL');
+  console.log('  add --provider codex --api-key KEY [--profile DIR]');
+  console.log('  remove --id ID | status | providers');
+  console.log('  rotate [--provider claude] [--parallel 4]');
+  console.log('  login --id ID');
+  console.log('  vault save --pass S | vault load --pass S');
+  console.log('  serve [--port 4173]');
+  console.log('  --json                                  saida em JSON');
+}
+
+function out(obj) { console.log(has('json') ? JSON.stringify(obj, null, 2) : obj); }
+
 async function main() {
   switch (cmd) {
-    case 'init': { save(load()); console.log('estado em', process.cwd() + '/.m-todo/state.json'); break; }
-    case 'add': { const provider = flag('provider'); if (!provider) throw new Error('--provider obrigatorio'); const acc = new Pool().add({ provider, email: flag('email'), magicLink: flag('magic'), apiKey: flag('api-key'), profile: flag('profile') }); console.log(JSON.stringify(acc, null, 2)); break; }
-    case 'remove': { new Pool().remove(flag('id')); console.log('removido'); break; }
-    case 'providers': { console.log(providers().join('\n')); break; }
-    case 'status': { const s = load(); console.log(JSON.stringify({ accounts: s.accounts, cursor: s.cursor, conversation: s.conversation, events: s.events.slice(-10) }, null, 2)); break; }
-    case 'login': { const acc = new Pool().get(flag('id')); if (!acc) throw new Error('conta nao encontrada'); console.log(JSON.stringify(await runAccount(acc), null, 2)); break; }
-    case 'rotate': { const r = await runPool(flag('provider') || 'claude', Number(flag('parallel') || 4)); const s = load(); log(s, 'rotate', r); save(s); console.log(JSON.stringify(r, null, 2)); break; }
+    case 'wizard': {
+      const { spawnSync } = await import('node:child_process');
+      spawnSync(process.execPath, [new URL('./m-todo-wizard.js', import.meta.url).pathname], { stdio: 'inherit' });
+      break;
+    }
+    case 'init': { save(load()); out({ ok: true, path: process.cwd() + '/.m-todo/state.json' }); break; }
+    case 'add': {
+      const provider = flag('provider'); if (!provider) throw new Error('--provider obrigatorio');
+      const acc = new Pool().add({ provider, email: flag('email'), magicLink: flag('magic'), apiKey: flag('api-key'), profile: flag('profile') });
+      out(acc); break;
+    }
+    case 'remove': { new Pool().remove(flag('id')); out({ removed: true }); break; }
+    case 'providers': { out(providers().join('\n')); break; }
+    case 'status': { const s = load(); out({ accounts: s.accounts, cursor: s.cursor, conversation: s.conversation, events: s.events.slice(-10), owner: s.owner || null }); break; }
+    case 'login': {
+      const acc = new Pool().get(flag('id')); if (!acc) throw new Error('conta nao encontrada');
+      const r = await runAccount(acc); out(r); break;
+    }
+    case 'rotate': {
+      const sw = canSwitch();
+      if (!sw.ok) { out({ paused: true, waitMs: sw.waitMs, reason: 'min gap entre trocas (anti-ban)' }); break; }
+      const rate = checkRate();
+      if (!rate.ok) { out({ paused: true, reason: 'teto de rotacoes por hora (anti-ban)' }); break; }
+      await humanPause();
+      const r = await runPool(flag('provider') || 'claude', Number(flag('parallel') || 4));
+      markSwitch();
+      const s = load(); log(s, 'rotate', r); save(s); out(r); break;
+    }
+    case 'vault': {
+      const sub = argv[1]; const pass = flag('pass');
+      if (!pass) throw new Error('--pass obrigatorio');
+      if (sub === 'save') { const s = load(); const p = writeVault({ owner: s.owner, accounts: s.accounts }, pass); out({ ok: true, path: p }); }
+      else if (sub === 'load') { const v = readVault(pass); out({ ok: !!v, vault: v ? { owner: v.owner, accounts: (v.accounts || []).length } : null }); }
+      else console.log('vault save|load --pass S');
+      break;
+    }
     case 'serve': { start(Number(flag('port') || 4173)); break; }
     default: usage();
   }
