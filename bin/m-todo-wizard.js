@@ -33,6 +33,7 @@ async function main() {
   const state = load();
   state.owner = name || 'voce';
   state.total = total;
+  state.target = total;
   const pool = new Pool();
   // registra N slots de conta (sem e-mail real ainda) — o usuario adiciona depois
   for (let i = 0; i < total; i++) {
@@ -45,9 +46,9 @@ async function main() {
   const vp = writeVault({ owner: state.owner, total, accounts: state.accounts }, pass);
   console.log('');
   console.log(C.clay + '  ✓ cofre gravado' + C.off + C.dim + '  ' + vp + C.off);
-  console.log(C.dim + '  ✓ ' + total + ' slot(s) preparados · nome: ' + (name || 'voce') + C.off);
-  console.log(C.dim + '  → adicione contas reais:  m-todo add --provider claude --email ... --magic ...' + C.off);
-  console.log(C.dim + '  → rodar:                  m-todo rotate --parallel ' + Math.min(total, 4) + C.off);
+  console.log(C.dim + '  ✓ ' + total + ' slot(s) preparados · alvo do pool: ' + total + ' · nome: ' + (name || 'voce') + C.off);
+  console.log(C.dim + '  → gerar e logar ' + total + ' conta(s):  m-todo auto --gen ' + total + ' --parallel 1' + C.off);
+  console.log(C.dim + '  → ou rodar depois:                   m-todo rotate --parallel ' + Math.min(total, 4) + C.off);
   console.log('');
   rl.close();
 }
