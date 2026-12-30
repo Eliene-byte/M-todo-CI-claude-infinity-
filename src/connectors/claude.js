@@ -1,4 +1,6 @@
 // Claude Web (validado 2026-12-30, 10/10)
+import { hasCaptcha, waitForHuman } from '../core/captcha.js';
+
 const ORGS = '/api/organizations';
 export const id = 'claude';
 export async function valid(page) { const r = await page.request.get('https://claude.ai' + ORGS); return r.status() === 200; }
@@ -19,7 +21,21 @@ export async function login(page, account, opts = {}) {
   onStep('digitando o e-mail');
   await page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first().click();
   onStep('enviando o magic link (hCaptcha invisivel)');
-  await page.waitForFunction(() => /Confira seu e-mail/i.test(document.body.innerText || ''), { timeout: 20000 });
+
+  // espera "Confira seu e-mail" OU o captcha aparecer (o hCaptcha so aparece aqui)
+  await page.waitForFunction(
+    () => /Confira seu e-mail/i.test(document.body.innerText || '') || !!document.querySelector('iframe[src*="hcaptcha"], .h-captcha'),
+    { timeout: 20000 }
+  ).catch(() => {});
+
+  // se apareceu captcha: o humano resolve na janela, o fluxo espera
+  if (await hasCaptcha(page)) {
+    onStep('captcha na tela — resolva na janela, o fluxo espera');
+    await waitForHuman(page, { log: (m) => onStep(m.trim()) });
+  }
+
+  // agora sim espera a tela de confirmacao (com tempo de sobra)
+  await page.waitForFunction(() => /Confira seu e-mail/i.test(document.body.innerText || ''), { timeout: 180000 });
   // espera o link com backoff paciente (sem poll apertado)
   let mag = null;
   let waitMs = 1500;
