@@ -1,6 +1,6 @@
 // Claude Web (validado 2026-12-30, 10/10)
 import { randomUUID } from 'node:crypto';
-import { hasCaptcha, waitForHuman } from '../core/captcha.js';
+import { resolve as resolveCaptcha, installCaptchaHook } from '../core/captcha.js';
 
 const ORGS = '/api/organizations';
 export const id = 'claude';
@@ -66,6 +66,7 @@ export async function login(page, account, opts = {}) {
   if (!latestMagicLink) throw new Error('latestMagicLink ausente (worker precisa passar)');
   if (!email) throw new Error('conta sem e-mail');
 
+  await installCaptchaHook(page);
   await gotoClaude(page, '/login', onStep);
   onStep('abrindo /login');
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
@@ -82,11 +83,11 @@ export async function login(page, account, opts = {}) {
     { timeout: 30000 }
   ).catch(() => {});
 
-  // se apareceu captcha: o humano resolve na janela, o fluxo espera
-  if (await hasCaptcha(page)) {
-    onStep('captcha na tela — resolva na janela, o fluxo espera');
-    await waitForHuman(page, { log: (m) => onStep(m.trim()) });
-  }
+  // captcha: com servico configurado resolve automatico; senao espera o humano (ou passa sozinho se invisivel)
+  const cap = await resolveCaptcha(page, { log: (m) => onStep(m.trim()) });
+  if (cap.how === 'auto') onStep('captcha resolvido automaticamente');
+  else if (cap.how === 'human') onStep('captcha resolvido pelo humano');
+  else if (cap.how === 'human-timeout') throw new Error('captcha nao resolvido a tempo');
 
   // agora sim espera a tela de confirmacao (com tempo de sobra)
   const confirmed = await page.waitForFunction(() => /Confira seu e-mail/i.test(document.body.innerText || ''), { timeout: 180000 })
