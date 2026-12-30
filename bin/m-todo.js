@@ -87,10 +87,14 @@ async function main() {
       const { chromium } = await import('playwright');
       const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 } });
       const page = ctx.pages()[0] || await ctx.newPage();
+      let ok = false;
       try {
         const res = await createAccounts(page, n, { log: (m) => console.log(m) });
-        out(res);
-      } finally { await ctx.close().catch(() => {}); }
+        out(res); ok = true;
+      } catch (e) {
+        console.error('gen falhou: ' + String(e.message || e));
+        console.error('a janela continua aberta (nao fecha sozinha)');
+      } finally { if (ok) await ctx.close().catch(() => {}); }
       break;
     }
     case 'auto': {
@@ -110,8 +114,10 @@ async function main() {
         const { chromium } = await import('playwright');
         const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 } });
         const page = ctx.pages()[0] || await ctx.newPage();
-        try { await createAccounts(page, want, { log: (m) => console.log(m) }); }
-        finally { await ctx.close().catch(() => {}); }
+        let okg = false;
+        try { await createAccounts(page, want, { log: (m) => console.log(m) }); okg = true; }
+        catch (e) { console.error('auto: geracao falhou — janela mantida aberta'); }
+        finally { if (okg) await ctx.close().catch(() => {}); }
         s = load();
       }
       const r = await runPool('claude', Number(flag('parallel') || 1));
