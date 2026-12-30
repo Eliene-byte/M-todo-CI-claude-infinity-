@@ -26,7 +26,7 @@ function usage() {
   console.log('  login --id ID');
   console.log('  vault save --pass S | vault load --pass S');
   console.log('  serve [--port 4173]');
-  console.log('  gen N                                  gera N contas novas (email + link) no pool');
+  console.log('  gen N                                  gera N contas novas (1-60) no pool');
   console.log('  auto [--parallel 1] [--gen 5]           faz tudo: wizard se faltar, gera contas, abre visivel');
   console.log('  --json                                  saida em JSON');
 }
@@ -83,7 +83,7 @@ async function main() {
     }
     case 'resilience': { out({ circuitOpen: circuitOpen(), policy }); break; }
     case 'gen': {
-      const n = Number(argv[1] || flag('count') || 1);
+      const n = Math.max(1, Math.min(60, Number(argv[1] || flag('count') || 1)));
       const { chromium } = await import('playwright');
       const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 } });
       const page = ctx.pages()[0] || await ctx.newPage();
@@ -105,7 +105,7 @@ async function main() {
       // gera contas dinamicamente se nao ha nenhuma com email
       const withEmail = (s.accounts || []).filter(a => a.email);
       if (!withEmail.length) {
-        const want = Number(flag('gen') || 5);
+        const want = Math.max(1, Math.min(60, Number(flag('gen') || 5)));
         out({ step: 'gen', count: want, reason: 'pool sem contas — gerando dinamicamente' });
         const { chromium } = await import('playwright');
         const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 } });
