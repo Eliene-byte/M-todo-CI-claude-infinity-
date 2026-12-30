@@ -59,6 +59,8 @@ export async function launchPersistent(profileDir, opts = {}) {
         headless,
         humanize: opts.humanize !== false,   // mouse/teclado como gente (myuri)
         disable_coop: true,                   // permite clicar dentro de iframe cross-origin (captcha)
+        i_know_what_im_doing: true,           // silencia o LeakWarning do disable_coop
+        
         locale: 'pt-BR',
         ...(opts.proxy ? { proxy: opts.proxy } : {}),
       });
