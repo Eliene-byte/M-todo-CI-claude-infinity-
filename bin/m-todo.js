@@ -21,7 +21,7 @@ function usage() {
   console.log('  add --provider claude --email X --magic URL');
   console.log('  add --provider codex --api-key KEY [--profile DIR]');
   console.log('  remove --id ID | status | providers');
-  console.log('  rotate [--provider claude] [--parallel 4]');
+  console.log('  rotate [--provider claude] [--parallel 1] [--force]');
   console.log('  login --id ID');
   console.log('  vault save --pass S | vault load --pass S');
   console.log('  serve [--port 4173]');
@@ -51,13 +51,16 @@ async function main() {
       const r = await runAccount(acc); out(r); break;
     }
     case 'rotate': {
-      const sw = canSwitch();
-      if (!sw.ok) { out({ paused: true, waitMs: sw.waitMs, reason: 'min gap entre trocas (anti-ban)' }); break; }
-      const rate = checkRate();
-      if (!rate.ok) { out({ paused: true, reason: 'teto de rotacoes por hora (anti-ban)' }); break; }
-      await humanPause();
-      const r = await runPool(flag('provider') || 'claude', Number(flag('parallel') || 4));
-      markSwitch();
+      const force = has('force');
+      if (!force) {
+        const sw = canSwitch();
+        if (!sw.ok) { out({ paused: true, waitMs: sw.waitMs, reason: 'min gap entre trocas (use --force para ignorar)' }); break; }
+        const rate = checkRate();
+        if (!rate.ok) { out({ paused: true, reason: 'teto de rotacoes por hora (use --force para ignorar)' }); break; }
+        await humanPause();
+      }
+      const r = await runPool(flag('provider') || 'claude', Number(flag('parallel') || 1));
+      if (!force) markSwitch();
       const s = load(); log(s, 'rotate', r); save(s); out(r); break;
     }
     case 'vault': {
