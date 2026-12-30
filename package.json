@@ -12,13 +12,16 @@
     "wizard": "node bin/m-todo-wizard.js",
     "rotate": "node bin/m-todo.js rotate",
     "status": "node bin/m-todo.js status",
-    "shortcut": "powershell -ExecutionPolicy Bypass -File ./m-todo-shortcut.ps1"
+    "shortcut": "powershell -ExecutionPolicy Bypass -File ./m-todo-shortcut.ps1",
+    "antidetect": "npx camoucat fetch"
   },
   "engines": {
     "node": ">=18"
   },
   "optionalDependencies": {
-    "playwright": "^1.40.0"
+    "playwright": "^1.40.0",
+    "camoucat": "^1.0.0",
+    "playwright-core": "^1.50.0"
   },
   "license": "MIT"
 }
