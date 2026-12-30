@@ -8,7 +8,7 @@ export async function org(page) { const r = await page.request.get('https://clau
 export async function exportConversation(page) { const o = await org(page); if (!o) return null; const r = await page.request.get('https://claude.ai/api/organizations/' + o + '/chat_conversations_v2?limit=1&light_settings=true&short_summaries=true&consistency=eventual'); if (!r.ok()) return null; const j = await r.json(); const c = j.data?.[0]; return c ? { provider: 'claude', org: o, uuid: c.uuid, name: c.name } : null; }
 export async function rebuildConversation(page, conv) { const o = await org(page); if (!o || !conv) return null; const uuid = crypto.randomUUID(); const r = await page.request.post('https://claude.ai/api/organizations/' + o + '/chat_conversations', { data: { uuid, name: conv.name, name_is_placeholder: true, include_conversation_preferences: true, enabled_imagine: true } }); return r.ok() ? { provider: 'claude', org: o, uuid, name: conv.name } : null; }
 export async function limits(page) { const r = await page.request.get('https://claude.ai' + ORGS); return { limited: r.status() === 429 || r.status() === 403, status: r.status() }; }
-async function gotoClaude(page, path, onStep) {
+export async function gotoClaude(page, path, onStep) {
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const candidates = [path, '/', '/login'];
   let lastErr = null;
