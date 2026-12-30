@@ -8,14 +8,52 @@ export async function org(page) { const r = await page.request.get('https://clau
 export async function exportConversation(page) { const o = await org(page); if (!o) return null; const r = await page.request.get('https://claude.ai/api/organizations/' + o + '/chat_conversations_v2?limit=1&light_settings=true&short_summaries=true&consistency=eventual'); if (!r.ok()) return null; const j = await r.json(); const c = j.data?.[0]; return c ? { provider: 'claude', org: o, uuid: c.uuid, name: c.name } : null; }
 export async function rebuildConversation(page, conv) { const o = await org(page); if (!o || !conv) return null; const uuid = crypto.randomUUID(); const r = await page.request.post('https://claude.ai/api/organizations/' + o + '/chat_conversations', { data: { uuid, name: conv.name, name_is_placeholder: true, include_conversation_preferences: true, enabled_imagine: true } }); return r.ok() ? { provider: 'claude', org: o, uuid, name: conv.name } : null; }
 export async function limits(page) { const r = await page.request.get('https://claude.ai' + ORGS); return { limited: r.status() === 429 || r.status() === 403, status: r.status() }; }
+async function gotoClaude(page, path, onStep) {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const candidates = [path, '/', '/login'];
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const p = candidates[attempt % candidates.length];
+    try {
+      const res = await page.goto('https://claude.ai' + p, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      const status = res ? res.status() : 0;
+      if (status === 403) {
+        onStep && onStep('HTTP 403 — possivel bloqueio Cloudflare/WARP; tentando de novo');
+        await sleep(1500 + attempt * 2000);
+        await page.goto('about:blank').catch(() => {});
+        lastErr = new Error('HTTP 403');
+        continue;
+      }
+      return;
+    } catch (e) {
+      lastErr = e;
+      const msg = String((e && e.message) || e);
+      if (/ERR_BLOCKED_BY_RESPONSE/i.test(msg)) {
+        onStep && onStep('ERR_BLOCKED_BY_RESPONSE — bloqueio do navegador; limpando e tentando de novo');
+        await sleep(1200 + attempt * 2000);
+        await page.goto('about:blank').catch(() => {});
+        continue;
+      }
+      if (/net::ERR_/i.test(msg)) {
+        onStep && onStep('erro de rede (' + msg.split(/\s/)[0].slice(0, 60) + ') — tentando de novo');
+        await sleep(1000 + attempt * 1500);
+        await page.goto('about:blank').catch(() => {});
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw lastErr || new Error('nao consegui abrir claude.ai');
+}
+
 export async function login(page, account, opts = {}) {
   const sleep = opts.sleep || ((ms) => new Promise(r => setTimeout(r, ms)));
   const onStep = opts.onStep || (() => {});
   const latestMagicLink = opts.latestMagicLink; const email = account.email;
-  await page.goto('https://claude.ai/login', { waitUntil: 'domcontentloaded' });
+  await gotoClaude(page, '/login', onStep);
   onStep('abrindo /login');
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
-  await page.goto('https://claude.ai/login', { waitUntil: 'domcontentloaded' });
+  await gotoClaude(page, '/login', onStep);
   const inp = page.locator('input[type=email], input[name=email], input[autocomplete=email]').first();
   await inp.waitFor({ timeout: 20000 }); await inp.fill(email);
   onStep('digitando o e-mail');
