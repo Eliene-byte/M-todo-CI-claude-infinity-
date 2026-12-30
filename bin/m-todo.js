@@ -27,7 +27,7 @@ function usage() {
   console.log('  vault save --pass S | vault load --pass S');
   console.log('  serve [--port 4173]');
   console.log('  gen N                                  gera N contas novas (email + link) no pool');
-  console.log('  auto [--parallel 1]                     faz tudo: wizard se faltar, abre contas visivel');
+  console.log('  auto [--parallel 1] [--gen 5]           faz tudo: wizard se faltar, gera contas, abre visivel');
   console.log('  --json                                  saida em JSON');
 }
 
@@ -100,6 +100,18 @@ async function main() {
       if (!hasVault() || !s.accounts || !s.accounts.length) {
         out({ step: 'wizard', reason: 'sem cofre/pool' });
         spawnSync(process.execPath, [new URL('./m-todo-wizard.js', import.meta.url).pathname], { stdio: 'inherit' });
+        s = load();
+      }
+      // gera contas dinamicamente se nao ha nenhuma com email
+      const withEmail = (s.accounts || []).filter(a => a.email);
+      if (!withEmail.length) {
+        const want = Number(flag('gen') || 5);
+        out({ step: 'gen', count: want, reason: 'pool sem contas — gerando dinamicamente' });
+        const { chromium } = await import('playwright');
+        const ctx = await chromium.launchPersistentContext('.m-todo/profiles/gen', { headless: false, viewport: { width: 1280, height: 800 } });
+        const page = ctx.pages()[0] || await ctx.newPage();
+        try { await createAccounts(page, want, { log: (m) => console.log(m) }); }
+        finally { await ctx.close().catch(() => {}); }
         s = load();
       }
       const r = await runPool('claude', Number(flag('parallel') || 1));
