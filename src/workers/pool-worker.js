@@ -79,9 +79,8 @@ export async function runAccount(account, { headless = false, ask = true } = {})
       }
     }
 
-    // captcha: SEM automacao — o humano resolve na janela e o fluxo ESPERA
-    const cap = await resolveCaptcha(page, { log: (m) => console.log(m), timeoutMs: 10 * 60 * 1000 }).catch(() => ({ ok: false }));
-    if (!cap.ok) { warn('captcha nao resolvido — o fluxo continua mesmo assim'); }
+    // NAO espera captcha aqui: a pagina ainda esta em branco (sem captcha).
+    // O captcha e tratado dentro do login, depois do clique em "Continuar com e-mail".
 
     step('3/5', 'login: digitando ' + account.email + ' e enviando o link');
     const r = await conn.login(page, account, { latestMagicLink, onStep: (t, m) => step('4/5', t + (m ? ' — ' + m : '')) });
