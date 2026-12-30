@@ -71,7 +71,8 @@ REM 4) Cloudflare WARP (cloudflare one client)
 REM ---------------------------------------------------------------
 set "WARP_OK="
 if exist "%ProgramFiles%\Cloudflare\Cloudflare WARP\warp-cli.exe" set "WARP_OK=1"
-if exist "%ProgramFiles(x86)%\Cloudflare\Cloudflare WARP\warp-cli.exe" set "WARP_OK=1"
+set "PF86=%ProgramFiles(x86)%"
+if exist "%PF86%\Cloudflare\Cloudflare WARP\warp-cli.exe" set "WARP_OK=1"
 if exist "%ProgramData%\Cloudflare\Cloudflare WARP\warp-cli.exe" set "WARP_OK=1"
 if defined WARP_OK (
   echo [4/6] Cloudflare WARP ja instalado
