@@ -21,6 +21,15 @@ export async function gotoClaude(page, path, onStep) {
       const res = await page.goto('https://claude.ai' + p, { waitUntil: 'domcontentloaded', timeout: 45000 });
       const status = res ? res.status() : 0;
       if (status === 403) {
+        // resposta 403 do Cloudflare pode ser o desafio JS que resolve sozinho na pagina
+        for (let w = 0; w < 6; w++) {
+          await sleep(2000);
+          const okPage = await page.evaluate(() =>
+            !!document.querySelector('input[type=email], input[name=email]') ||
+            /Continuar com e-mail|Continue with email/i.test(document.body?.innerText || '')
+          ).catch(() => false);
+          if (okPage) return;
+        }
         onStep && onStep('HTTP 403 — possivel bloqueio Cloudflare/WARP; tentando de novo');
         await sleep(1500 + attempt * 2000);
         await page.goto('about:blank').catch(() => {});
