@@ -1,15 +1,18 @@
 {
   "name": "m-todo-ci",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
-  "description": "Orquestracao de contas de agentes (Claude Web + Codex): rotacao automatica, retomada de conversa, multi-perfil, CLI/UI",
+  "description": "M-todo · claude-infinity — app de terminal para rotacionar contas de agentes (Claude Web + Codex), com cofre cifrado e anti-ban",
   "bin": {
-    "m-todo": "bin/m-todo.js"
+    "m-todo": "bin/m-todo.js",
+    "m-todo-wizard": "bin/m-todo-wizard.js"
   },
   "scripts": {
     "start": "node bin/m-todo.js serve",
+    "wizard": "node bin/m-todo-wizard.js",
     "rotate": "node bin/m-todo.js rotate",
-    "status": "node bin/m-todo.js status"
+    "status": "node bin/m-todo.js status",
+    "shortcut": "powershell -ExecutionPolicy Bypass -File ./m-todo-shortcut.ps1"
   },
   "engines": {
     "node": ">=18"
