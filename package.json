@@ -1,0 +1,21 @@
+{
+  "name": "m-todo-ci",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Orquestracao de contas de agentes (Claude Web + Codex): rotacao automatica, retomada de conversa, multi-perfil, CLI/UI",
+  "bin": {
+    "m-todo": "bin/m-todo.js"
+  },
+  "scripts": {
+    "start": "node bin/m-todo.js serve",
+    "rotate": "node bin/m-todo.js rotate",
+    "status": "node bin/m-todo.js status"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "playwright": "^1.40.0"
+  },
+  "license": "MIT"
+}
