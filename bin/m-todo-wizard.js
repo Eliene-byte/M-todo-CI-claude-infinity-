@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+// bin/m-todo-wizard.js — assistente: quantas contas, seu nome, cofre seguro
+import readline from 'node:readline';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Pool } from '../src/core/pool.js';
+import { load, save } from '../src/core/state.js';
+import { writeVault, hasVault } from '../src/core/vault.js';
+
+const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+const ask = (q) => new Promise(res => rl.question(q, a => res(a.trim())));
+
+const C = {
+  clay: '\x1b[38;5;173m', ink: '\x1b[38;5;252m', dim: '\x1b[38;5;244m', off: '\x1b[0m', bold: '\x1b[1m',
+};
+function banner() {
+  console.log('');
+  console.log(C.clay + '  ┌──────────────────────────────────────┐' + C.off);
+  console.log(C.clay + '  │   ' + C.bold + 'M - T O D O' + C.off + C.clay + '   ·   c l a u d e - i n f i n i t y  │' + C.off);
+  console.log(C.clay + '  └──────────────────────────────────────┘' + C.off);
+  console.log(C.dim + '  rotacao de contas · terminal app' + C.off);
+  console.log('');
+}
+
+async function main() {
+  banner();
+  const name = await ask(C.ink + '  Seu nome: ' + C.off);
+  const nStr = await ask(C.ink + '  Quantas contas no pool? [1-20]: ' + C.off);
+  const total = Math.max(1, Math.min(20, parseInt(nStr || '1', 10) || 1));
+  const pass = await ask(C.ink + '  Senha do cofre (salva tudo cifrado): ' + C.off);
+  if (!pass) { console.log(C.dim + '  cancelado (senha vazia)' + C.off); rl.close(); return; }
+
+  const state = load();
+  state.owner = name || 'voce';
+  state.total = total;
+  const pool = new Pool();
+  // registra N slots de conta (sem e-mail real ainda) — o usuario adiciona depois
+  for (let i = 0; i < total; i++) {
+    const id = 'claude:slot' + (i + 1);
+    if (!state.accounts.some(a => a.id === id)) {
+      state.accounts.push({ id, provider: 'claude', email: null, active: false, org: null, slot: i + 1, createdAt: new Date().toISOString() });
+    }
+  }
+  save(state);
+  const vp = writeVault({ owner: state.owner, total, accounts: state.accounts }, pass);
+  console.log('');
+  console.log(C.clay + '  ✓ cofre gravado' + C.off + C.dim + '  ' + vp + C.off);
+  console.log(C.dim + '  ✓ ' + total + ' slot(s) preparados · nome: ' + (name || 'voce') + C.off);
+  console.log(C.dim + '  → adicione contas reais:  m-todo add --provider claude --email ... --magic ...' + C.off);
+  console.log(C.dim + '  → rodar:                  m-todo rotate --parallel ' + Math.min(total, 4) + C.off);
+  console.log('');
+  rl.close();
+}
+main().catch(e => { console.error(e.message); process.exit(1); });
