@@ -11,7 +11,12 @@ REM --- 0) auto-elevacao (UAC) para conseguir instalar Node e WARP ---
 net session >nul 2>&1
 if errorlevel 1 (
   echo Pedindo permissoes de administrador...
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Start-Process -FilePath '%~f0' -Verb RunAs -ErrorAction Stop } catch { exit 1 }"
+  if errorlevel 1 (
+    echo.
+    echo   permissao negada ou UAC cancelado - clique com o botao direito e escolha Executar como administrador.
+    pause
+  )
   exit /b
 )
 
@@ -120,7 +125,7 @@ echo [5/6] Criando atalho na Area de Trabalho...
 set "DESKTOP=%USERPROFILE%\Desktop"
 if not exist "%DESKTOP%" set "DESKTOP=%USERPROFILE%\OneDrive\Desktop"
 > "%DESKTOP%\M-todo.bat" echo @echo off
->> "%DESKTOP%\M-todo.bat" echo title M-todo · claude-infinity
+>> "%DESKTOP%\M-todo.bat" echo title M-todo - claude-infinity
 >> "%DESKTOP%\M-todo.bat" echo color 0E
 >> "%DESKTOP%\M-todo.bat" echo cd /d "%SRC%"
 >> "%DESKTOP%\M-todo.bat" echo node bin\m-todo-wizard.js
