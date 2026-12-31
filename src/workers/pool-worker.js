@@ -44,7 +44,7 @@ export async function detectGateway(page) {
   };
 }
 
-export async function runAccount(account, { headless = false, ask = true, keepOpenOnFail = true } = {}) {
+export async function runAccount(account, { headless = false, ask = true, keepOpenOnFail = true, captchaTimeoutMs = 0, acceptTimeoutMs = 0 } = {}) {
   const conn = getConnector(account.provider);
   const t0 = Date.now();
   step('1/5', 'conta: ' + (account.email || account.id));
@@ -79,7 +79,12 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     // O captcha e tratado dentro do login, depois do clique em "Continuar com e-mail".
 
     step('3/5', 'login: digitando ' + account.email + ' e enviando o link');
-    const r = await conn.login(page, account, { latestMagicLink, onStep: (t, m) => step('4/5', t + (m ? ' — ' + m : '')) });
+    const r = await conn.login(page, account, {
+      latestMagicLink,
+      captchaTimeoutMs: captchaTimeoutMs || undefined,
+      acceptTimeoutMs: acceptTimeoutMs || undefined,
+      onStep: (t, m) => step('4/5', t + (m ? ' - ' + m : '')),
+    });
     step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' : 'nao ativou');
     if (r.ok || !keepOpenOnFail) await ctx.close().catch(() => {});
     return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId };
