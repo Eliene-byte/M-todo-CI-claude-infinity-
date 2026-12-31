@@ -7,6 +7,7 @@ import { getConnector } from '../core/router.js';
 import { Pool } from '../core/pool.js';
 import { launchPersistent } from '../core/antidetect.js';
 import { resolve as resolveCaptcha } from '../core/captcha.js';
+import { newestMessage } from '../core/inbox.js';
 
 const require = createRequire(import.meta.url);
 
@@ -21,17 +22,8 @@ function step(tag, msg) { console.log(C.clay + '  │ ' + C.off + C.bold + tag +
 function warn(msg) { console.log(C.clay + '  ! ' + C.off + msg); }
 
 export async function latestMagicLink(email, inboxUrl = 'https://inboxzu.com/mail') {
-  let j;
-  try {
-    const r = await fetch(inboxUrl + '?email=' + encodeURIComponent(email), { headers: { accept: 'application/json' } });
-    if (!r.ok) return null;
-    j = await r.json();
-  } catch { return null; }
-  const msgs = (j.emails || []).filter(m => /link seguro/i.test(m.subject || '')).sort((a, b) => b.id - a.id);
-  if (!msgs.length) return null;
-  const d = await (await fetch(inboxUrl + '?email=' + encodeURIComponent(email) + '&id=' + msgs[0].id, { headers: { accept: 'application/json' } })).json();
-  const m = (d.email?.body_html || '').match(/https?:\/\/claude\.ai\/magic-link#[^\s"'<>]+/);
-  return m ? { id: msgs[0].id, link: m[0] } : null;
+  const m = await newestMessage(email, inboxUrl).catch(() => null);
+  return m && (m.link || m.code) ? { id: m.id, link: m.link, code: m.code || null } : null;
 }
 
 // pergunta sim/nao no terminal (pra confirmar antes de usar o metodo automatico)
