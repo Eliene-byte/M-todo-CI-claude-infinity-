@@ -29,16 +29,20 @@ export function config() {
     token: c.token || process.env.DISCORD_BOT_TOKEN || null,
     channelId: c.channelId || process.env.DISCORD_CHANNEL_ID || null,
     guildId: c.guildId || process.env.DISCORD_GUILD_ID || null,
+    userId: c.userId || process.env.DISCORD_USER_ID || null,
+    dm: !!c.dm,
   };
 }
 
 export function status() {
   const c = config();
   return {
-    configured: !!(c.clientId && c.token && c.channelId),
+    configured: !!(c.clientId && c.token && (c.channelId || c.userId)),
     clientId: c.clientId ? c.clientId.slice(0, 6) + '…' : null,
     token: c.token ? 'presente' : null,
     channelId: c.channelId || null,
+    userId: c.userId || null,
+    dm: c.dm,
     file: FILE(),
   };
 }
@@ -77,12 +81,14 @@ export function promptInviteLink(opts = {}) {
 }
 
 /** Salva a config do Discord (clientId/token/channelId). */
-export function configure({ clientId, token, channelId, guildId } = {}) {
+export function configure({ clientId, token, channelId, guildId, userId, dm } = {}) {
   const c = readCfg();
   if (clientId) c.clientId = clientId;
   if (token) c.token = token;
   if (channelId) c.channelId = channelId;
   if (guildId) c.guildId = guildId;
+  if (userId) c.userId = userId;
+  if (dm !== undefined) c.dm = !!dm;
   writeCfg(c);
   return status();
 }
@@ -128,11 +134,36 @@ export function applyCloudPayload(payload) {
   return { ok: true, accounts: payload.accounts.length, cookies: ck, conversations: cv };
 }
 
+// ---- DM (conversa direta) com o usuario: guarda o backup no proprio Discord dele, nao num server ----
+/** Cria (ou reutiliza) o canal DM entre o bot e o usuario. */
+export async function openDmChannel(userId) {
+  const c = config();
+  const tk = c.token;
+  if (!tk) throw new Error('sem token do Discord (m-todo cloud setup --token ...)');
+  if (!userId) throw new Error('sem user_id do Discord (m-todo cloud setup --user SEU_ID)');
+  const r = await fetch(API + '/users/@me/channels', { method: 'POST', headers: { authorization: 'Bot ' + tk, 'content-type': 'application/json' }, body: JSON.stringify({ recipient_id: String(userId) }) });
+  const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch {}
+  if (!r.ok) throw new Error('abrir DM HTTP ' + r.status + ': ' + (j && j.message ? j.message : t.slice(0, 120)));
+  return j.id;
+}
+
+/** Configura o modo DM: pega o user_id (ou detecta quem e pelo profile do bot/token) e abre o DM. */
+export async function configureDm({ userId = null } = {}) {
+  const c = config();
+  await configure({ userId: userId || c.userId || undefined });
+  const uid = userId || config().userId;
+  if (!uid) throw new Error('sem user_id — use: m-todo cloud setup --user ID_DO_SEU_DISCORD');
+  const ch = await openDmChannel(uid);
+  await configure({ channelId: ch, dm: true });
+  return { ok: true, userId: uid, channelId: ch, dm: true };
+}
+
 /** Envia o backup pro Discord: tenta como mensagem DM do bot no canal configurado; se falhar, usa anexo. */
 export async function pushCloud({ channelId = null } = {}) {
   const c = config();
-  const ch = channelId || c.channelId;
-  if (!ch) throw new Error('sem channel_id do Discord — configure com: m-todo cloud setup --channel CH_ID');
+  let ch = channelId || c.channelId;
+  if (!ch && c.userId) ch = await openDmChannel(c.userId);
+  if (!ch) throw new Error('sem channel_id do Discord — configure com: m-todo cloud setup --channel CH_ID ou --user SEU_ID');
   const payload = buildCloudPayload();
   const json = JSON.stringify(payload);
   const buf = Buffer.from(json, 'utf8');
@@ -161,8 +192,9 @@ export async function pushCloud({ channelId = null } = {}) {
 /** Baixa o backup mais recente do Discord e aplica. */
 export async function pullCloud({ channelId = null, apply = true } = {}) {
   const c = config();
-  const ch = channelId || c.channelId;
-  if (!ch) throw new Error('sem channel_id do Discord — configure com: m-todo cloud setup --channel CH_ID');
+  let ch = channelId || c.channelId;
+  if (!ch && c.userId) ch = await openDmChannel(c.userId);
+  if (!ch) throw new Error('sem channel_id do Discord — configure com: m-todo cloud setup --channel CH_ID ou --user SEU_ID');
   const hist = await discord('GET', `/channels/${ch}/messages?limit=50`, { token: c.token });
   const msgs = (hist.j || []).filter(m => m && m.content && m.content.includes('mtodo-cloud') && m.attachments && m.attachments.length);
   if (!msgs.length) throw new Error('nenhum backup mtodo-cloud encontrado no canal');
@@ -178,7 +210,7 @@ export async function pullCloud({ channelId = null, apply = true } = {}) {
 /** Sync completo: salva local (state/cookies/conversas) e envia pro Discord se configurado. */
 export async function syncCloud({ log = () => {} } = {}) {
   const c = config();
-  if (!c.token || !c.channelId) {
+  if (!c.token || (!c.channelId && !c.userId)) {
     const invite = c.clientId ? inviteLink({ clientId: c.clientId }) : null;
     return { ok: false, savedLocal: true, cloud: false, reason: 'discord nao configurado', invite };
   }
