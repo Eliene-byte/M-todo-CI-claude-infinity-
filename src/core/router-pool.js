@@ -1,0 +1,77 @@
+// src/core/router-pool.js — "esgotou? vai pra proxima; esgotou todas? cria mais" — roteador de contas.
+// Pensado pra rodar em laco (auto-loop / daemon): decide qual conta usar agora, marca esgotadas,
+// e quando nao sobra nenhuma disponivel, dispara a geracao de contas novas e volta a rotacionar.
+import { Pool } from './pool.js';
+import { runPool } from '../workers/pool-worker.js';
+import { createAccounts, makeGenLauncher } from './generator.js';
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+/**
+ * Um passo do roteador:
+ *  1) roda as contas disponiveis (pool.available) -> ativa/rotaciona, marca esgotadas
+ *  2) se TODAS esgotaram, cria mais (createAccounts) e repete
+ * @returns {Promise<{rotated:Array, generated:number, exhausted:number, available:number}>}
+ */
+export async function routerStep({ provider = 'claude', parallel = 1, target = null, caveman = true, headless = false, log = console.log, genOpts = {}, poolOpts = {} } = {}) {
+  const pool = new Pool();
+  const tgt = Math.max(1, Math.min(7000, parseInt(target || pool.state.target || pool.state.total || 20, 10) || 20));
+  const out = { rotated: [], generated: 0, exhausted: 0, available: 0 };
+
+  // 1) tenta as contas disponiveis
+  let avail = pool.available(provider).filter(a => a.email);
+  out.available = avail.length;
+  if (avail.length) {
+    out.rotated = await runPool(provider, parallel, { ...poolOpts, caveman, headless });
+    out.exhausted = out.rotated.filter(r => r && r.exhausted).length;
+    out.available = pool.available(provider).filter(a => a.email).length;
+  }
+
+  // 2) se nao sobrou nenhuma disponivel -> todas esgotaram -> cria mais
+  if (out.available === 0) {
+    // quantas contas tem no pool (com ou sem email) e quantas vagas o alvo ainda permite
+    const totalSlots = pool.byProvider(provider).length;
+    const before = pool.readyCount(provider);
+    const roomsToTarget = Math.max(0, tgt - totalSlots);
+    const batch = roomsToTarget > 0 ? Math.min(tgt, totalSlots + roomsToTarget) : (before + 1);
+    log('  ⟳ rodada: todas as contas esgotaram/indisponiveis — criando contas novas (alvo ' + batch + ', existem ' + before + ')');
+    const gen = makeGenLauncher({ headless, log: (m) => log('  ' + m) });
+    try {
+      // gera ate o alvo (ou pelo menos 1 a mais) — o createAccounts respeita o teto anti-ban
+      await createAccounts(null, Math.max(batch, before + 1), { log: (m) => log(String(m)), launchPage: gen.launch, ...genOpts });
+    } catch (e) {
+      log('  ! falha ao criar contas: ' + String((e && e.message) || e).slice(0, 140));
+    } finally {
+      await gen.closeAll().catch(() => {});
+    }
+    out.generated = Math.max(0, pool.readyCount(provider) - before);
+    out.available = pool.available(provider).filter(a => a.email).length;
+  }
+  return out;
+}
+
+/**
+ * Laco continuo: rotaciona -> esgotou tudo? cria mais -> volta a rotacionar.
+ * Para com stop() (SIGINT, daemon stop, ou maxIterations).
+ */
+export function startRouter({ provider = 'claude', parallel = 1, target = null, caveman = true, headless = false, intervalMs = 0, maxIterations = Infinity, log = console.log } = {}) {
+  let stopped = false;
+  let n = 0;
+  const run = async () => {
+    while (!stopped && n < maxIterations) {
+      n++;
+      const t0 = Date.now();
+      log('  ── rodada ' + n + ' ──');
+      try {
+        const r = await routerStep({ provider, parallel, target, caveman, headless, log });
+        log('  rodada ' + n + ': rotacionadas=' + r.rotated.length + ' esgotadas=' + r.exhausted + ' criadas=' + r.generated + ' disponiveis=' + r.available + ' (' + ((Date.now() - t0) / 1000).toFixed(0) + 's)');
+        if (!stopped && intervalMs > 0) await sleep(intervalMs);
+      } catch (e) {
+        log('  rodada ' + n + ' falhou: ' + String((e && e.message) || e).slice(0, 160));
+        if (!stopped) await sleep(Math.min(Math.max(intervalMs, 5000), 30000));
+      }
+    }
+  };
+  const done = run();
+  return { stop: () => { stopped = true; }, done, get iterations() { return n; } };
+}
