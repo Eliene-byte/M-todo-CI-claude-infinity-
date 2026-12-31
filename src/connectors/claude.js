@@ -61,6 +61,73 @@ export async function gotoClaude(page, path, onStep) {
   throw lastErr || new Error('nao consegui abrir claude.ai');
 }
 
+// aceita o banner de cookies (se aparecer) para nao cobrir o botao/atrapalhar o hCaptcha
+export async function acceptCookiesBanner(page) {
+  try {
+    await page.evaluate(() => {
+      const b = [...document.querySelectorAll('button')].find(x => /aceitar todos os cookies|accept all cookies/i.test((x.textContent || '').trim()));
+      if (b) b.click();
+    });
+  } catch {}
+}
+
+/**
+ * Preenche o e-mail na tela /login e clica em "Continuar com e-mail" com paciencia de gente:
+ *  - aceita cookies primeiro
+ *  - espera o hCaptcha invisivel carregar (sem isso o Claude responde "Nao foi possivel verificar seu navegador")
+ *  - digita o e-mail com teclado (humanize) em vez de fill instantaneo
+ *  - se der erro de verificacao, espera e clica de novo (ate 4x)
+ * Retorna { ok:true } quando aparece "Confira seu e-mail" / data-step sent|code.
+ */
+export async function submitEmailAndWait(page, email, onStep, { tries = 4 } = {}) {
+  const log = (m) => onStep && onStep(m);
+  await acceptCookiesBanner(page);
+  // espera o iframe do hCaptcha (quando existir) carregar
+  await page.waitForFunction(
+    () => [...document.querySelectorAll('iframe')].some(f => /hcaptcha/i.test(f.src || '')),
+    { timeout: 15000 }
+  ).catch(() => {});
+  await sleep(2200 + Math.floor(Math.random() * 900));
+  const inp = page.locator('input[type=email], input[name=email], input[autocomplete=email]').first();
+  await inp.waitFor({ timeout: 30000 });
+  await inp.click({ timeout: 10000 }).catch(() => {});
+  await inp.fill('').catch(() => {});
+  log('digitando o e-mail');
+  await page.keyboard.type(email, { delay: 25 + Math.floor(Math.random() * 30) }).catch(async () => { await inp.fill(email).catch(() => {}); });
+  await sleep(350 + Math.floor(Math.random() * 450));
+  for (let a = 1; a <= tries; a++) {
+    const btn = page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first();
+    if (!(await btn.count().catch(() => 0))) {
+      const st = await loginState(page);
+      if (st && (st.step === 'sent' || st.step === 'code' || st.hasCodeInput || /Confira seu e-mail|We sent|Enviamos/i.test(st.body || ''))) return { ok: true, tries: a };
+      return { ok: false, reason: 'botao de e-mail sumiu' };
+    }
+    await btn.click({ timeout: 15000 }).catch(() => {});
+    log('enviando o e-mail de login' + (a > 1 ? ' (tentativa ' + a + '/' + tries + ')' : ''));
+    const r = await page.waitForFunction(() => {
+      const body = document.body?.innerText || '';
+      if (/Confira seu e-mail|We sent|Enviamos/i.test(body) || document.querySelector('[data-step="sent"][data-active], [data-step="code"][data-active]')) return 'sent';
+      if (/N.o foi poss.vel verificar seu navegador|Couldn.t verify your browser|verify your browser/i.test(body)) return 'verify';
+      if (/n.o parece estar correto|doesn.t look right|invalid email/i.test(body)) return 'bad-email';
+      return false;
+    }, { timeout: 20000 }).then(h => h.jsonValue()).catch(() => 'timeout');
+    if (r === 'sent') return { ok: true, tries: a };
+    if (r === 'bad-email') {
+      const snip = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 180)).catch(() => '');
+      throw new Error('e-mail recusado pelo Claude: ' + snip);
+    }
+    if (r === 'verify') {
+      log('verificacao do navegador falhou — aguardando e tentando de novo (' + a + '/' + tries + ')');
+      await sleep(2500 + a * 1500);
+      continue;
+    }
+    const st = await loginState(page);
+    if (st && (st.step === 'sent' || st.step === 'code' || st.hasCodeInput)) return { ok: true, tries: a };
+    await sleep(1500);
+  }
+  return { ok: false, reason: 'nao passou da verificacao do navegador (hCaptcha)' };
+}
+
 // ---- estado da pagina de login (markup real: data-step=sent|code, #code, [data-action=enter-code], [data-submit=code]) ----
 async function loginState(page) {
   return page.evaluate(() => {
@@ -581,42 +648,10 @@ export async function login(page, account, opts = {}) {
   onStep('abrindo /login');
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
   await gotoClaude(page, '/login', onStep);
-  // aceita banner de cookies logo de cara (nao atrapalha cliques)
-  await page.evaluate(() => {
-    const els = [...document.querySelectorAll('button')];
-    const b = els.find(x => /aceitar todos os cookies|accept all cookies/i.test((x.textContent || '').trim()));
-    if (b) b.click();
-  }).catch(() => {});
-  const inp = page.locator('input[type=email], input[name=email], input[autocomplete=email]').first();
-  await inp.waitFor({ timeout: 30000 }); await inp.fill(email);
-  onStep('digitando o e-mail');
-  await page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first().click();
-  onStep('enviando o e-mail de login');
-
-  // espera confirmacao direta (o Claude nao exige mais captcha) - tolera captcha se aparecer
-  await page.waitForFunction(
-    () => /Confira seu e-mail|We sent/i.test(document.body.innerText || '') || !!document.querySelector('[data-step="sent"][data-active], [data-step="code"][data-active]') || !!document.querySelector('iframe[src*="hcaptcha"], .h-captcha'),
-    { timeout: 30000 }
-  ).catch(() => {});
-
-  // O Claude nao exige mais captcha: o widget hCaptcha pode existir invisivel no DOM,
-  // entao NAO espera nenhuma resolucao - segue direto para a tela de confirmacao.
-
-  // espera "Confira seu e-mail" (data-step sent/code ativo) — e aborta cedo em erro de e-mail invalido
-  const t0 = Date.now();
-  let ready = false;
-  while (Date.now() - t0 < 180000) {
-    const st = await loginState(page);
-    if (st) {
-      if (st.step === 'sent' || st.step === 'code' || st.hasCodeInput || /Confira seu e-mail|We sent|Enviamos/i.test(st.body) || st.path !== '/login') { ready = true; break; }
-      if (/n\u00e3o parece estar correto|doesn.t look right|invalid email|e-mail inv[a\u00e1]lido/i.test(st.body)) throw new Error('e-mail recusado pelo Claude: ' + st.body.slice(0, 120));
-      if (st.err) throw new Error('erro na tela de login: ' + st.err);
-    }
-    await sleepFn(250);
-  }
-  if (!ready) {
+  const sub = await submitEmailAndWait(page, email, onStep);
+  if (!sub.ok) {
     const snippet = await page.evaluate(() => (document.body?.innerText || '').slice(0, 240)).catch(() => '');
-    throw new Error('tela "Confira seu e-mail" nao apareceu (a pagina diz: ' + String(snippet).replace(/\s+/g, ' ').trim().slice(0, 120) + ')');
+    throw new Error('tela "Confira seu e-mail" nao apareceu (' + (sub.reason || 'timeout') + '): ' + String(snippet).replace(/\s+/g, ' ').trim().slice(0, 140));
   }
   onStep('tela "Confira seu e-mail" aberta');
 
