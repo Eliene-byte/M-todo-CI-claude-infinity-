@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
 import { saveConfig as saveCaptchaConfig, clearConfig as clearCaptchaConfig, status as captchaStatus } from '../src/core/solver.js';
 import { ensureCamoucat, status as camoucatFetchStatus } from '../src/core/camoucat-fetch.js';
+import { runDaemon, daemonStatus, installAutostart, uninstallAutostart, stopDaemon, tailLog as daemonTailLog } from '../src/core/daemon.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resilient, policy, circuitOpen } from '../src/core/resilience.js';
@@ -33,6 +34,7 @@ function usage() {
   console.log('  vault save --pass S | vault load --pass S');
   console.log('  captcha [status|set --provider X --key Y|clear]  captcha automatico (capsolver/2captcha/anticaptcha)');
   console.log('  camoucat [status|fetch [--force] [--conns N]]  browser do Camoucat: pula se ja baixado, senao baixa rapido (paralelo+espelho)');
+  console.log('  daemon [status|install [--target N] [--interval MIN] [--task] [--headless] [--no-start]|uninstall|stop|log|run]  modo continuo em segundo plano');
   console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, camoucat, pool');
   console.log('  serve [--port 4173]');
   console.log('  gen N                                  gera N contas novas (1-60) no pool');
@@ -178,6 +180,26 @@ async function main() {
       else if (!http.status) checks.veredito = 'sem conexao com claude.ai — verifique internet/DNS/WARP';
       else checks.veredito = 'claude.ai acessivel (HTTP ' + http.status + ') — se o browser mostrar ERR_BLOCKED_BY_RESPONSE, apague .m-todo/profiles e tente de novo';
       out(checks);
+      break;
+    }
+    case 'daemon': {
+      const sub = argv[1] || 'status';
+      const target = flag('target') ? parseInt(flag('target'), 10) : undefined;
+      const intervalMin = Number(flag('interval') || 0) || undefined;
+      const headless = has('headless');
+      if (sub === 'run' || sub === 'start') {
+        await runDaemon({ target, intervalMin, headless, once: has('once'), cycles: flag('cycles') });
+        break;
+      }
+      if (sub === 'stop') { out(stopDaemon()); break; }
+      if (sub === 'status') { out(daemonStatus()); break; }
+      if (sub === 'install') {
+        out(installAutostart({ target, intervalMin, headless, task: has('task'), startNow: !has('no-start') }));
+        break;
+      }
+      if (sub === 'uninstall') { out(uninstallAutostart()); break; }
+      if (sub === 'log') { console.log(daemonTailLog(parseInt(flag('lines') || '30', 10) || 30).join('\n')); break; }
+      console.log('daemon status|install [--target N] [--interval MIN] [--task] [--headless] [--no-start]|uninstall|stop|log|run');
       break;
     }
     case 'camoucat': {
