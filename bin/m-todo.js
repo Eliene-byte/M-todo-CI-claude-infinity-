@@ -95,17 +95,25 @@ async function main() {
       if (sub === 'status') { out(cloud.status()); break; }
       if (sub === 'setup') {
         // configura o Discord e gera/copia o link de autorizacao JA no terminal (antes da automacao)
-        const st = cloud.configure({ clientId: flag('client-id') || flag('client'), token: flag('token'), channelId: flag('channel') || flag('channel-id'), guildId: flag('guild') });
+        const st = cloud.configure({ clientId: flag('client-id') || flag('client'), token: flag('token'), channelId: flag('channel') || flag('channel-id'), guildId: flag('guild'), userId: flag('user') || flag('user-id') });
         out({ ok: true, ...st });
         if (st.clientId) { try { const r = cloud.promptInviteLink(); out({ link: r.link, copied: r.copied }); } catch (e) { console.log('  (link nao gerado: ' + String(e.message || e) + ')'); } }
-        console.log('  depois de autorizar o bot: m-todo cloud setup --token TOKEN_DO_BOT --channel ID_DO_CANAL');
+        console.log('  depois de autorizar o bot: m-todo cloud setup --token TOKEN_DO_BOT --channel ID_DO_CANAL OU --user SEU_ID (DM, sem servidor)');
+        break;
+      }
+      if (sub === 'dm') {
+        // guarda o backup no DM do usuario (bot -> voce), nao no servidor
+        const r = await cloud.configureDm({ userId: flag('user') || flag('user-id') || undefined });
+        const s = cloud.status();
+        out({ ok: true, ...r, configured: s.configured, dm: s.dm });
+        console.log('  backups vao para o DM do Discord (bot -> voce). use: m-todo cloud push / pull');
         break;
       }
       if (sub === 'invite') { try { const r = cloud.promptInviteLink({ clientId: flag('client-id') || undefined }); out({ link: r.link, copied: r.copied }); } catch (e) { throw new Error(String(e.message || e)); } break; }
       if (sub === 'push') { out(await cloud.pushCloud({ channelId: flag('channel') || undefined })); break; }
       if (sub === 'pull') { const r = await cloud.pullCloud({ channelId: flag('channel') || undefined, apply: !has('no-apply') }); const s = load(); s.target = s.target || 20; save(s); out(r); break; }
       if (sub === 'sync') { out(await cloud.syncCloud()); break; }
-      console.log('cloud status|setup [--client-id X] [--token T] [--channel CH]|invite|push|pull|sync');
+      console.log('cloud status|setup [--client-id X] [--token T] [--channel CH]|dm [--user SEU_ID]|invite|push|pull|sync');
       break;
     }
     case 'conversas': {
