@@ -48,6 +48,14 @@ node bin/m-todo.js vault save --pass S     # cofre cifrado inclui os cookies
 
 - **gateway/interceptacao** na rede (WARP/proxy) nao bloqueia mais o fluxo automatico: so avisa e segue.
 
+## Navegador que troca de conta (sem fechar abas) + criacao em segundo plano
+
+- O `auto`/`rotate` usa **um navegador visivel do app** (`.m-todo/profiles/app`): a troca de conta e feita **dentro do proprio navegador** limpando os cookies do claude.ai, injetando o cookie da conta alvo e recarregando `/chat` (5–11s por troca). A aba **nao fecha** e as conversas continuam salvas em cada conta (historico do servidor: ao voltar para a conta, tudo esta la).
+- A janela fica aberta ao terminar (`--exit` fecha ao acabar); feche a janela ou Ctrl+C para encerrar.
+- A **criacao de contas roda em segundo plano** (browser headless, sem janela atrapalhando) — `--visible` mostra a janela do gerador.
+- O alvo do pool agora vai ate **7000 contas** (wizard, `--gen N`, `auto`, `daemon --target N`).
+- `daemon start --target 7000` mantem a criacao/ativacao em segundo plano respeitando o teto anti-ban (`rate`, padrao 15/h, max 20/h).
+
 ## Criacao 100% automatica
 
 O fluxo `auto` gera contas ate o ALVO do pool e faz login de todas sem clique:
