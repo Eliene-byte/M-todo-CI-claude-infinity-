@@ -8,6 +8,8 @@
 // Forcar:    set ANTIDETECT=camoucat   (ou chromium para o fallback)
 // Versoes:   camoucat 0.5.x (peer: playwright-core < 1.63)
 
+import { ensureCamoucat, status as camFetchStatus } from './camoucat-fetch.js';
+
 export function provider() { return (process.env.ANTIDETECT || 'auto').toLowerCase(); }
 
 async function loadCamoucat() {
@@ -52,6 +54,11 @@ export async function launchPersistent(profileDir, opts = {}) {
   if (want !== 'chromium') {
     const Camoucat = await loadCamoucat();
     if (Camoucat) {
+      // se o browser do Camoucat ja estiver no cache: nao baixa nada (retorna em ms)
+      if (opts.ensure !== false) {
+        try { await ensureCamoucat({ log, classic: true }); }
+        catch (e) { log('anti-detect: ensureCamoucat avisou: ' + String((e && e.message) || e).slice(0, 120)); }
+      }
       log('anti-detect: Camoucat (Firefox, fingerprint em C++, humanize)');
       const context = await Camoucat({
         persistent_context: true,
@@ -78,5 +85,10 @@ export async function launchPersistent(profileDir, opts = {}) {
 export async function status() {
   const p = provider();
   const ok = await camoucatAvailable();
-  return { provider: p, camoucat_instalado: ok, recomendado: ok ? 'camoucat' : 'instale: npm i camoucat@0.5.13 playwright-core@1.62.1 && npx camoucat fetch' };
+  return {
+    provider: p,
+    camoucat_instalado: ok,
+    browser: camFetchStatus(),
+    recomendado: ok ? 'camoucat' : 'instale: npm i camoucat@0.5.13 playwright-core@1.62.1 && node bin/m-todo.js camoucat fetch',
+  };
 }
