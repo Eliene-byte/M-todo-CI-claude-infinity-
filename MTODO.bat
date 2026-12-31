@@ -25,10 +25,11 @@ echo [2/3] Dependencias + browser...
 pushd "%SRC%"
 call npm install --no-audit --no-fund >nul 2>nul
 call npx playwright install chromium >nul 2>nul
-call npx camoucat fetch >nul 2>nul
+call node bin\m-todo.js camoucat fetch --conns 16 >nul 2>nul
 popd
 :RUN
 echo [3/3] Gerando contas e abrindo (visivel)...
+node bin\m-todo.js camoucat status
 cd /d "%SRC%"
 node bin\m-todo.js auto --parallel 1
 echo.
