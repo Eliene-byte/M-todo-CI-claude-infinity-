@@ -105,15 +105,23 @@ export async function sendMagicLink(page, email, log) {
  * (preenchendo slot vazio primeiro). Captcha nao e mais exigido; se aparecer, e tratado sem travar.
  * Erro numa conta nao derruba o lote: registra, tenta de novo, respeita o teto de tentativas.
  */
-export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3, pace = true, launchPage = null } = {}) {
+export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3, pace = true, launchPage = null, newWave = false, waveId = null } = {}) {
   const want = Math.max(1, Math.min(7000, parseInt(target, 10) || 1));
   const pool = addToPool ? new Pool() : null;
-  const count = () => (pool ? pool.readyCount('claude') : out.length);
   const out = [];
+  // ONDA: quando newWave, o alvo conta SO contas novas (as antigas do pool nao entram na conta).
+  // Cria exatamente o que falta para fechar o numero pedido.
+  let wid = waveId || null;
+  if (newWave && pool) {
+    const w = pool.startWave(want);
+    wid = w.id;
+    log('  🌊 nova onda ' + wid + ': criar ' + want + ' conta(s) NOVA(S) — contas antigas nao contam');
+  }
+  const count = () => (pool ? (wid ? pool.waveCount(wid, 'claude') : pool.readyCount('claude')) : out.length);
   if (pool) {
     const have = count();
-    if (have >= want) { log('  pool ja tem ' + have + ' conta(s) com e-mail (alvo ' + want + ') — nada a gerar'); return out; }
-    if (have) log('  pool tem ' + have + '/' + want + ' — faltam ' + (want - have));
+    if (have >= want) { log('  alvo de ' + want + ' conta(s) ja fechado (tem ' + have + ') — nada a gerar'); return out; }
+    if (have) log('  ' + (wid ? 'onda ' + wid + ': ' : '') + 'tem ' + have + '/' + want + ' — faltam ' + (want - have));
   }
   const maxAttempts = want * maxFactor;
   let attempts = 0;
@@ -154,7 +162,7 @@ export async function createAccounts(page, target, { addToPool = true, log = con
     assigned++;
     const label = tag || ('[' + (count() + 1) + '/' + want + ']');
     if (pool) {
-      try { pool.add({ provider: 'claude', email, magicLink: magic.link || null, code: magic.code || null, proxyBucket: slot.bucket }); }
+      try { pool.add({ provider: 'claude', email, magicLink: magic.link || null, code: magic.code || null, proxyBucket: slot.bucket, waveId: wid }); }
       catch (e) { log('  ! ' + (tag || '') + ' ' + email + ' ignorado: ' + String((e && e.message) || e).slice(0, 80)); return null; }
     }
     const got = magic.link ? magic.link.slice(0, 42) + '…' : ('codigo ' + magic.code);
@@ -196,6 +204,6 @@ export async function createAccounts(page, target, { addToPool = true, log = con
     }
   }
   const got = count();
-  log('  pool: ' + got + '/' + want + ' contas com e-mail' + (got < want ? ' (teto de ' + maxAttempts + ' tentativas atingido - rode de novo para completar)' : ' - alvo completo'));
+  log('  ' + (wid ? 'onda ' + wid : 'pool') + ': ' + got + '/' + want + ' conta(s) nova(s)' + (got < want ? ' (teto de ' + maxAttempts + ' tentativas atingido - rode de novo para completar)' : ' - alvo completo'));
   return out;
 }
