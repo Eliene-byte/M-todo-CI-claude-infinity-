@@ -259,11 +259,11 @@ async function main() {
       const interval = Number(flag('interval') || '0') * 1000;
       const log = (m) => console.log(m);
       if (once) {
-        const r = await routerStep({ parallel, target, caveman: !has('no-caveman'), headless: has('headless'), log });
+        const r = await routerStep({ parallel, target, caveman: !has('no-caveman'), headless: !has('visible'), log });
         out(r);
         break;
       }
-      const r = startRouter({ parallel, target, caveman: !has('no-caveman'), headless: has('headless'), intervalMs: interval, log });
+      const r = startRouter({ parallel, target, caveman: !has('no-caveman'), headless: !has('visible'), intervalMs: interval, log });
       console.log('loop de rotacao ativo: conta esgotada -> troca; todas esgotadas -> cria mais (Ctrl+C para parar)');
       process.on('SIGINT', () => { r.stop(); console.log('\nparando o loop…'); });
       await r.done;
@@ -446,7 +446,7 @@ async function main() {
       // UM navegador visivel: reaproveita o do app se existir; a janela NAO fecha ao terminar (a nao ser --exit)
       let cur = getSharedBrowser();
       if (!cur || !cur.context || cur.context.pages().length === 0) {
-        cur = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: has('headless'), log: (m) => console.log('  ' + m) });
+        cur = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app-auto'), { headless: !has('visible'), log: (m) => console.log('  ' + m) });
         setSharedBrowser(cur);
       }
       const gctx = cur.context;
@@ -484,7 +484,7 @@ async function main() {
       // UM navegador so para TUDO (geracao + ativacao): nunca abre/fecha janela do nada
       let app = getSharedBrowser();
       if (!app || !app.context || app.context.pages().length === 0) {
-        app = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app-auto'), { headless: has('headless'), log: (m) => console.log('  ' + m) });
+        app = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app-auto'), { headless: !has('visible'), log: (m) => console.log('  ' + m) });
         setSharedBrowser(app);
       }
       const appCtx = app.context;
