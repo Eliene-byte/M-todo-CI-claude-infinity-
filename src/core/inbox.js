@@ -82,11 +82,13 @@ function pickLinks(html) {
   return unique;
 }
 
+const fetchT = (url, ms = 15000) => fetch(url, { headers: { accept: 'application/json', 'cache-control': 'no-store' }, signal: AbortSignal.timeout(ms) });
+
 export async function newestMessage(email, inboxUrl = INBOX) {
   if (!email) return null;
   let j;
   try {
-    const r = await fetch(inboxUrl + '?email=' + encodeURIComponent(email), { headers: { accept: 'application/json', 'cache-control': 'no-store' } });
+    const r = await fetchT(inboxUrl + '?email=' + encodeURIComponent(email));
     if (!r.ok) return null;
     j = await r.json();
   } catch { return null; }
@@ -96,7 +98,7 @@ export async function newestMessage(email, inboxUrl = INBOX) {
   const msgs = matched.length ? matched : all;
   for (const m of msgs.slice(0, 4)) {
     try {
-      const d = await (await fetch(inboxUrl + '?email=' + encodeURIComponent(email) + '&id=' + m.id, { headers: { accept: 'application/json', 'cache-control': 'no-store' } })).json();
+      const d = await (await fetchT(inboxUrl + '?email=' + encodeURIComponent(email) + '&id=' + m.id)).json();
       const mail = d && d.email;
       if (!mail) continue;
       const html = mail.body_html || mail.body_text || mail.body || '';
