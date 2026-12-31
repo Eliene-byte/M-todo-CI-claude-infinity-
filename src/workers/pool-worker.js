@@ -10,7 +10,7 @@ import { resolve as resolveCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 import { paceWait } from '../core/pace.js';
 import { listProxies, proxyForBucket, proxyIndexOf, recordProxyBan, recordProxyOk } from '../core/proxies.js';
-import { checkAccountExhausted } from '../core/usage.js';
+import { checkAccountExhausted, attachUsageWatcher } from '../core/usage.js';
 import { restoreCookies, saveCookiesFromContext, hasCookies, switchAccount } from '../core/cookies.js';
 
 const require = createRequire(import.meta.url);
@@ -102,6 +102,9 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
   // a janela nunca fecha sozinha quando keepOpen/shared (o usuario decide)
   const mayClose = !keepOpen && !usingShared;
   page.on('console', msg => { if (/gateway|cloudflare|warp/i.test(msg.text())) warn('page: ' + msg.text().slice(0, 120)); });
+  // watcher de rede: captura 429/402 e mensagens de limite em qualquer resposta da API (pega o esgotado na hora)
+  const usageWatcher = attachUsageWatcher(page);
+  if (usageWatcher) { try { usageWatcher.hits.length = 0; } catch {} }
 
   try {
     // 0) conta ESGOTADA ainda na geladeira: nao tenta de novo (volta sozinha depois do cooldown)
@@ -120,7 +123,7 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
           const saved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: sw.org }).catch(() => null);
           step('5/5', 'conta ativa no navegador por cookie (org ' + String(sw.org).slice(0, 8) + '…)' + (saved && saved.ok ? ' · cookie renovado' : ''));
           // a conta pode ter esgotado o uso — confere antes de dizer que ta ok
-          const ex = await checkAccountExhausted(page, sw.org).catch(() => ({ exhausted: false }));
+          const ex = await checkAccountExhausted(page, sw.org, { watcher: usageWatcher }).catch(() => ({ exhausted: false }));
           if (ex.exhausted) {
             warn('conta ' + (account.email || account.id) + ' ESGOTOU (' + ex.reason + ') — vai para a geladeira e o roteador troca para a proxima');
             return { id: account.id, provider: 'claude', ok: false, exhausted: true, exhaustedReason: ex.reason, org: sw.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
@@ -136,7 +139,7 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
           if (ck && ck.ok) {
             const saved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: ck.org }).catch(() => null);
             step('5/5', 'conta ativa por cookie (org ' + String(ck.org).slice(0, 8) + '…)' + (saved && saved.ok ? ' · cookie renovado' : ''));
-            const ex = await checkAccountExhausted(page, ck.org).catch(() => ({ exhausted: false }));
+            const ex = await checkAccountExhausted(page, ck.org, { watcher: usageWatcher }).catch(() => ({ exhausted: false }));
             if (ex.exhausted) {
               warn('conta ' + (account.email || account.id) + ' ESGOTOU (' + ex.reason + ') — indo para a proxima');
               if (mayClose && !keepOpenOnFail) await ctx.close().catch(() => {});
@@ -198,8 +201,9 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     }
     // confere se a conta esgotou o uso (limite do Claude) antes de considerar ativa
     let ex = { exhausted: false };
-    if (r.ok) ex = await checkAccountExhausted(page, r.org).catch(() => ({ exhausted: false }));
+    if (r.ok) ex = await checkAccountExhausted(page, r.org, { watcher: usageWatcher }).catch(() => ({ exhausted: false }));
     step('5/5', r.ok ? (ex.exhausted ? 'conta ESGOTOU (limite) — vai para a geladeira' : 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' + (r.name ? ' · nome ' + r.name : '') + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : '') + (ckSaved && ckSaved.ok ? ' · cookie salvo (' + ckSaved.count + ')' : '')) : 'nao ativou');
+    if (ex.exhausted) warn('ESGOTOU ' + (account.email || account.id) + ' (' + (ex.reason || 'limite') + ') — trocando para a proxima conta');
     if (mayClose && (r.ok && !keepOpen || !keepOpenOnFail)) await ctx.close().catch(() => {});
     return { id: account.id, provider: 'claude', ok: !!r.ok && !ex.exhausted, exhausted: !!ex.exhausted, exhaustedReason: ex.reason || null, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null, cookies: ckSaved, warmed: warmup };
   } catch (e) {
