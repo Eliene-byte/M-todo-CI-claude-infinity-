@@ -54,6 +54,7 @@ async function main() {
   if (!pass) { console.log(C.dim + '  cancelado (senha vazia)' + C.off); rl.close(); process.exitCode = 2; return; }
 
   const state = load();
+  if (!Array.isArray(state.accounts)) state.accounts = [];
   state.owner = name || 'voce';
   state.total = total;
   state.target = total;
