@@ -6,6 +6,7 @@ import { Pool } from './pool.js';
 import { launchPersistent } from './antidetect.js';
 import { switchAccount, hasCookies } from './cookies.js';
 import { attachUsageWatcher, domExhausted, checkAccountExhausted } from './usage.js';
+import { settings as liteSettings } from './lite.js';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -14,7 +15,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
  * @param {object} opts { log, intervalMs, provider, once, maxSwitches }
  * @returns Promise resolved when stopped (SIGINT / maxSwitches / once).
  */
-export async function watchInUse({ log = (m) => console.log(String(m)), intervalMs = 2500, provider = 'claude', maxSwitches = Infinity, exitOnClose = true } = {}) {
+export async function watchInUse({ log = (m) => console.log(String(m)), intervalMs = null, provider = 'claude', maxSwitches = Infinity, exitOnClose = true } = {}) {
+  if (!intervalMs) intervalMs = liteSettings().watchIntervalMs;
   const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: false, log: (m) => log('  ' + m) });
   const ctx = launched.context;
   const page = ctx.pages()[0] || await ctx.newPage();
