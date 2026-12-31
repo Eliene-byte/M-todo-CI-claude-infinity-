@@ -4,6 +4,7 @@
 import { Pool } from './pool.js';
 import { runPool } from '../workers/pool-worker.js';
 import { createAccounts, makeGenLauncher } from './generator.js';
+import * as progress from './progress.js';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -25,6 +26,8 @@ export async function routerStep({ provider = 'claude', parallel = 1, target = n
   const avail = waveId ? pool.available(provider, { waveId }).filter(a => a.email) : [];
   out.available = avail.length;
   if (avail.length) {
+    // barra de progresso com % da onda (visivel antes/durante o uso)
+    try { log('  ' + progress.line(avail.length, avail.length, 'contas da onda disponiveis (' + (waveId || 'sem onda') + ')')); } catch {}
     if (typeof run === 'function') {
       // permite injetar um executor (testes / modo simulado)
       const p = new Pool();
