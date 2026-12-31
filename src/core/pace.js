@@ -1,4 +1,4 @@
-// src/core/pace.js — ritmo anti-ban por IP com suporte a turbo multi-proxy.
+﻿// src/core/pace.js — ritmo anti-ban por IP com suporte a turbo multi-proxy.
 // Regras:
 //  - Sem proxies: teto real de 15/h padrao (maximo absoluto 20/h) — um IP so.
 //  - Com proxies (.m-todo/proxies.txt): cada IP tem seu proprio teto (padrao 12/h, max 15/h)
@@ -91,8 +91,8 @@ export function perIpCap(cap, p = proxyCount()) {
 }
 
 function gapFor(bucketCap) {
-  // espacamento base por IP: 15% do intervalo medio, piso de 20s. Jitter aplicado na hora de esperar.
-  return Math.max(20 * 1000, Math.round((HOUR / Math.max(1, bucketCap)) * 0.15));
+  // espacamento base por IP: 4% do intervalo medio, piso de 6s (rapido). Jitter aplicado na hora de esperar.
+  return Math.max(6 * 1000, Math.round((HOUR / Math.max(1, bucketCap)) * 0.04));
 }
 
 export function paceConfig() {
@@ -107,7 +107,7 @@ export function paceConfig() {
     perIpCap: bic,
     perIpHardMax: PER_IP_HARD_MAX,
     minGapMs: gapFor(bic),
-    shortWindowCap: Math.max(2, Math.ceil(bic / 2)),
+    shortWindowCap: Math.max(2, Math.ceil(bic * 0.75)),
   };
 }
 
@@ -136,7 +136,7 @@ export function setRate(n, { requestedRaw = null } = {}) {
 // espera (ms) para liberar o bucket informado
 function waitForBucket(st, cap, p, bucket, now, minGap) {
   const bic = perIpCap(cap, p);
-  const shortCap = Math.max(2, Math.ceil(bic / 2));
+  const shortCap = Math.max(2, Math.ceil(bic * 0.75));
   const mine = st.events.filter(e => (p === 0 ? true : e.bucket === bucket)).filter(e => now - e.t < HOUR).sort((a, b) => a.t - b.t);
   const inShort = mine.filter(e => now - e.t < 10 * MINUTE);
   let wait = 0;
@@ -182,7 +182,7 @@ export function paceStatus(now = Date.now()) {
     perIpCap: bic,
     usedLastHour: inHour.length,
     usedLast10Min: inHour.filter(e => now - e.t < 10 * MINUTE).length,
-    shortWindowCap: Math.max(2, Math.ceil(bic / 2)),
+    shortWindowCap: Math.max(2, Math.ceil(bic * 0.75)),
     remainingThisHour: Math.max(0, cap - inHour.length),
     nextSlotInMs: Math.round(nextMs),
     nextSlotInSec: Math.ceil(nextMs / 1000),
