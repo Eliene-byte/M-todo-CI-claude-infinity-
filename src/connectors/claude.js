@@ -50,7 +50,7 @@ export async function gotoClaude(page, path, onStep) {
         await page.goto('about:blank').catch(() => {});
         continue;
       }
-      if (/net::ERR_/i.test(msg)) {
+      if (/net::ERR_|NS_ERROR_|NS_BINDING_|Navigation failed|timeout/i.test(msg)) {
         onStep && onStep('erro de rede (' + msg.split(/\s/)[0].slice(0, 60) + ') — tentando de novo');
         await sleep(1000 + attempt * 1500);
         await page.goto('about:blank').catch(() => {});
@@ -508,8 +508,8 @@ export async function completeLogin(page, email, mail, opts = {}) {
   let lastReason = '';
 
   for (let round = 0; round < 2 && !finalPage; round++) {
-    // A) o e-mail trouxe codigo? abre o passo do codigo (se preciso) e cola na tela de login
-    if (current.code) {
+    // A) codigo do e-mail SO quando NAO ha link (o link e' o caminho que funciona; codigo e' fallback)
+    if (current.code && !current.link) {
       const entered = await enterCode(page, current.code, onStep);
       if (entered) {
         onStep('codigo enviado — aguardando o Claude verificar');
@@ -608,24 +608,26 @@ export async function completeLogin(page, email, mail, opts = {}) {
   onStep('aceitando tudo ate entrar no Claude');
   const inChat = await acceptAll(finalPage, email, { timeoutMs: opts.acceptTimeoutMs || 150000, onStep, sleepFn, name: displayName });
 
+  // conclui o onboarding (inclusive a tela de termos "Vamos criar sua conta" que aparece DEPOIS do /chat)
+  // ate a pagina ficar de fato em /chat (confirma 2x, porque o Claude as vezes redireciona de volta)
   let o = null;
-  for (let i = 0; i < 15 && !o; i++) {
-    o = await org(finalPage).catch(() => null);
-    if (!o) await sleepFn(2000);
-  }
-  // se parou em /onboarding (pos-login), navega pro /chat pra ficar num lugar usavel e pegar a org
-  if (!o || /\/onboarding/.test(finalPage.url() || '')) {
-    await finalPage.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-    for (let i = 0; i < 5 && !o; i++) { o = await org(finalPage).catch(() => null); if (!o) await sleepFn(1000); }
-  }
-  // ainda preso em /onboarding (termos pendentes)? conclui o onboarding de novo ate virar /chat
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < 6; round++) {
+    o = o || await org(finalPage).catch(() => null);
     const cur = await finalPage.evaluate(() => location.pathname).catch(() => '');
-    if (cur.startsWith('/chat') || cur === '/new' || cur.startsWith('/new/')) break;
-    onStep('onboarding pendente (' + cur + ') — concluindo...');
-    await acceptAll(finalPage, email, { timeoutMs: 60000, onStep, sleepFn, name: displayName });
+    const isChat = (p) => p.startsWith('/chat') || p === '/new' || p.startsWith('/new/');
+    if (isChat(cur)) {
+      await sleepFn(fast(1200));
+      const cur2 = await finalPage.evaluate(() => location.pathname).catch(() => '');
+      if (isChat(cur2)) { if (!o) o = await org(finalPage).catch(() => null); if (o) break; }
+    }
+    onStep('onboarding pendente (' + (cur || '?') + ') - concluindo...');
+    await acceptAll(finalPage, email, { timeoutMs: 30000, onStep, sleepFn, name: displayName });
     await sleepFn(fast(800));
     if (!o) o = await org(finalPage).catch(() => null);
+  }
+  if (!o) {
+    await finalPage.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    for (let i = 0; i < 6 && !o; i++) { o = await org(finalPage).catch(() => null); if (!o) await sleepFn(1000); }
   }
   if (!o && !inChat) {
     const snippet = await finalPage.evaluate(() => (document.body?.innerText || '').slice(0, 200)).catch(() => '');
@@ -643,6 +645,14 @@ export async function completeLogin(page, email, mail, opts = {}) {
       caveman = { ok: false, error: String((e && e.message) || e).slice(0, 120) };
       onStep('caveman: aviso — ' + caveman.error);
     }
+  }
+  // se o login terminou em outra aba (magic link), deixa a pagina ORIGINAL do chamador logada em /chat
+  if (finalPage && finalPage !== page) {
+    try {
+      await page.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+      await sleepFn(fast(700));
+      if (!finalPage.isClosed()) await finalPage.close().catch(() => {});
+    } catch {}
   }
   return { ok: !!o, org: o, linkId: current.id, code: current.code || null, name: displayName, caveman };
 }
