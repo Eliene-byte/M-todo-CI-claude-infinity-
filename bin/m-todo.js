@@ -8,7 +8,7 @@ import { start } from '../src/ui/server.js';
 import { writeVault, readVault } from '../src/core/vault.js';
 import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealth.js';
 import { createAccounts, makeGenLauncher } from '../src/core/generator.js';
-import { addProxies, clearProxies, proxyStatus, listProxies, detectAllProxyGeo, coolingBuckets } from '../src/core/proxies.js';
+import { addProxies, clearProxies, proxyStatus, listProxies, detectAllProxyGeo, coolingBuckets, isRotating, setRotating } from '../src/core/proxies.js';
 import { domainsStatus } from '../src/core/domains.js';
 import { routerStep, startRouter } from '../src/core/router-pool.js';
 import * as cloud from '../src/core/cloudstore.js';
@@ -72,7 +72,8 @@ function usage() {
   console.log('  conversas [sync|list] [--id ID]        salva as conversas das contas (inclusive antigas) em .m-todo/conversations');
   console.log('  max [N]                                poe o ritmo no maximo de contas por minuto (N/min, limitado ao teto por IP = N*15/h)');
   console.log('  domains [add|clear]                    dominios de e-mail: 4 do inboxzu (principal) + extras que voce adicionar');
-  console.log('  proxies [status|add --file F|add linha...|geo|clear]  pool de proxies por conta/IP (http/socks5) — base do turbo 80/h');
+  console.log('  proxies [status|add --file F|add linha...|geo|rotate on|off|clear]  pool de proxies por conta/IP — base do turbo 80/h');
+  console.log('  (proxy rotativo "infinito": proxies add "http://user-session-{session}:pass@gateway:port" + proxies rotate on + max)');
   console.log('  (proxy queimado: IP que toma 403/recusa do Claude entra em geladeira 3h e sai da rotacao; 2x = 12h)');
   console.log('  --rate H                                atalho: aplica o teto de contas/hora neste comando (sem proxy nunca passa de 20/h; com N proxies vai ate N*15/h)');
   console.log('  --per-min N                             atalho: ritmo em contas/minuto (limitado ao teto por IP)');
@@ -300,6 +301,16 @@ async function main() {
           ? ' ⚠ poucos provedores distintos (' + div.providers + '/' + st.total + ') — o Cloudflare pode agrupar por ASN; use proxies de ASN/fornecedor diferentes'
           : '';
         out({ ...st, cooling: [...coolingBuckets()], turboMaxPerHour: listProxies().length * 15, aviso: aviso || null, pace: paceConfig() });
+        break;
+      }
+      if (sub === 'rotate') {
+        const arg = argv[2] || 'status';
+        if (arg === 'on' || arg === 'off') {
+          const r = setRotating(arg === 'on');
+          out({ ok: true, ...r, maxAllowed: paceConfig().maxAllowed, dica: r.rotating ? 'gateway rotativo ligado: cada conexao = IP novo (use proxy com {session} no usuario p/ IP estavel por conta)' : 'modo rotativo desligado' });
+          break;
+        }
+        out({ rotating: isRotating(), proxies: listProxies().length, pace: paceConfig() });
         break;
       }
       if (sub === 'clear') { out({ ok: true, ...clearProxies() }); break; }
