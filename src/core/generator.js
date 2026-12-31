@@ -80,7 +80,7 @@ export async function sendMagicLink(page, email, log) {
  * Erro numa conta nao derruba o lote: registra, tenta de novo, respeita o teto de tentativas.
  */
 export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3, pace = true } = {}) {
-  const want = Math.max(1, Math.min(60, parseInt(target, 10) || 1));
+  const want = Math.max(1, Math.min(7000, parseInt(target, 10) || 1));
   const pool = addToPool ? new Pool() : null;
   const count = () => (pool ? pool.readyCount('claude') : out.length);
   const out = [];
