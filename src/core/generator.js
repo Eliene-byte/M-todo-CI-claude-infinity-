@@ -3,8 +3,6 @@
 // e devolve { email, magicLink }. O chamador roda com Playwright (captcha nao e mais exigido).
 import { Pool } from './pool.js';
 import { gotoClaude } from '../connectors/claude.js';
-import { resolve as resolveCaptcha, hasCaptcha } from './captcha.js';
-import { installCaptchaHook } from './solver.js';
 import { newestMessage } from './inbox.js';
 
 const INBOX = 'https://inboxzu.com/mail';
@@ -57,7 +55,6 @@ export async function newestMail(email) {
 }
 
 export async function sendMagicLink(page, email, log) {
-  await installCaptchaHook(page);
   await gotoClaude(page, '/login', log);
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
   await gotoClaude(page, '/login', log);
@@ -102,11 +99,7 @@ export async function createAccounts(page, target, { addToPool = true, log = con
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           await sendMagicLink(page, email, (m) => log && log(m));
-          // captcha nao e mais exigido: so tenta se houver widget na tela e nunca bloqueia o lote
-          if (await hasCaptcha(page)) {
-            const cap = await resolveCaptcha(page, { log, timeoutMs: 45000 }).catch(() => ({ ok: false }));
-            if (!cap || !cap.ok) log('  ! captcha presente mas nao resolvido - seguindo mesmo assim');
-          }
+          // Claude nao exige mais captcha - segue direto para pegar o e-mail
         } catch (e) { lastErr = e; }
         let wait = 1500;
         for (let w = 0; w < 12; w++) {
