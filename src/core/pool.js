@@ -58,8 +58,8 @@ export class Pool {
       a.lastFailReason = String(reason || '').slice(0, 200);
       a.failCount = (a.failCount || 0) + 1;
       if (soft) { a.lastSoftFailAt = new Date(now).toISOString(); }
-      // 3 falhas seguidas (em 1h) -> a conta fica fora da rotacao por 15 min (não perde o cookie)
-      if (a.failCount >= 3) { a.exhausted = a.exhausted || false; a.coolUntil = new Date(now + 15 * 60 * 1000).toISOString(); a.failCount = 0; }
+      // 3 falhas seguidas -> a conta fica fora da rotacao por 15 min (não perde o cookie nem o historico)
+      if (a.failCount >= 3) { a.coolUntil = new Date(now + 15 * 60 * 1000).toISOString(); a.failCount = 0; }
     }
     save(this.state); return this.get(id);
   }
