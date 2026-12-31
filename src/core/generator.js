@@ -42,7 +42,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 let _names = null;
 async function names() {
   if (_names) return _names;
-  const txt = await (await fetch(NAMES)).text();
+  const txt = await (await fetch(NAMES, { signal: AbortSignal.timeout(15000) })).text();
   const fm = txt.match(/window\.tmFirstNames=(\[[^\]]*\])/);
   const lm = txt.match(/window\.tmLastNames=(\[[^\]]*\])/);
   if (!fm || !lm) throw new Error('names.js do inboxzu mudou de formato');
@@ -159,7 +159,10 @@ export async function createAccounts(page, target, { addToPool = true, log = con
     }
     assigned++;
     const label = tag || ('[' + (count() + 1) + '/' + want + ']');
-    if (pool) pool.add({ provider: 'claude', email, magicLink: magic.link || null, code: magic.code || null, proxyBucket: slot.bucket });
+    if (pool) {
+      try { pool.add({ provider: 'claude', email, magicLink: magic.link || null, code: magic.code || null, proxyBucket: slot.bucket }); }
+      catch (e) { log('  ! ' + (tag || '') + ' ' + email + ' ignorado: ' + String((e && e.message) || e).slice(0, 80)); return null; }
+    }
     const got = magic.link ? magic.link.slice(0, 42) + '…' : ('codigo ' + magic.code);
     log('  ✓ ' + label + ' ' + email + '  (' + got + ')' + (isBurst ? ' ⚡ip#' + slot.bucket : ''));
     const item = { email, magicLink: magic.link || null, code: magic.code || null };
