@@ -91,6 +91,7 @@ let chain = Promise.resolve();
  */
 export function paceWait(kind = 'gen', { log = () => {}, minGap = null } = {}) {
   const run = async () => {
+    let lastLogged = 0;
     for (;;) {
       const st = read();
       const cap = st.hourlyCap;
@@ -120,7 +121,10 @@ export function paceWait(kind = 'gen', { log = () => {}, minGap = null } = {}) {
         write(st);
         return 0;
       }
-      if (why) log('  ⏳ ritmo anti-ban: ' + why + ' — proxima conta em ' + Math.ceil(wait / 1000) + 's (' + kind + ')');
+      if (why && Date.now() - lastLogged > 20000) {
+        lastLogged = Date.now();
+        log('  ⏳ ritmo anti-ban: ' + why + ' — proxima conta em ' + Math.ceil(wait / 1000) + 's (' + kind + ')');
+      }
       await sleep(Math.min(wait, 5000));
     }
   };
