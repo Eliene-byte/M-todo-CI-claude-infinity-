@@ -53,6 +53,7 @@ function usage() {
   console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
   console.log('  loop [--parallel 1] [--target N] [--once] [--headless]  roteador por ONDA: esgotou a conta -> proxima; onda esgotou -> cria onda nova com N contas novas');
   console.log('  task "pergunta" [--provider claude]    manda a tarefa no claude.ai; se o limite acabar no meio, troca de conta e CONTINUA (contingencia)');
+  console.log('  watch [--interval MS] [--max N]        MONITORA a aba em uso: se o limite acabar na tela, marca a conta, troca para a proxima e continua (sem fechar aba)');
   console.log('  conversas sync [--id ID] | conversas list   salva as conversas das contas localmente (.m-todo/conversations)');
   console.log('  cloud login [--client-id ID]           login com DISCORD (OAuth2 user, sem bot): abre o navegador e autoriza (scope identify)');
   console.log('  cloud login-status | cloud dir [--dir PASTA]   quem esta logado / pasta de nuvem do backup (OneDrive/Drive/Dropbox)');
@@ -157,6 +158,16 @@ async function main() {
         break;
       }
       console.log('conversas list | conversas sync [--id ID]');
+      break;
+    }
+    case 'watch': {
+      const { watchInUse } = await import('../src/core/watcher.js');
+      const r = await watchInUse({
+        intervalMs: Math.max(800, parseInt(flag('interval') || '2500', 10) || 2500),
+        maxSwitches: parseInt(flag('max') || '0', 10) || Infinity,
+        log: (m) => console.log(m),
+      });
+      out(r);
       break;
     }
     case 'task': {
