@@ -7,7 +7,8 @@ import { runPool, runAccount, waitForSharedClose } from '../src/workers/pool-wor
 import { start } from '../src/ui/server.js';
 import { writeVault, readVault } from '../src/core/vault.js';
 import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealth.js';
-import { createAccounts } from '../src/core/generator.js';
+import { createAccounts, makeGenLauncher } from '../src/core/generator.js';
+import { addProxies, clearProxies, proxyStatus, listProxies } from '../src/core/proxies.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
 import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
@@ -43,8 +44,10 @@ function usage() {
   console.log('  serve [--port 4173]');
   console.log('  gen N [--rate H] [--visible]           gera N contas novas (1-7000) em segundo plano no pool');
   console.log('  auto [--parallel 1] [--gen N] [--rate H]  faz tudo: gera em segundo plano (ate 7000) e ativa no navegador que troca de conta sem fechar abas [--exit p/ fechar ao terminar]');
-  console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 12, max 20)');
-  console.log('  --rate H                                atalho: aplica o teto de contas/hora neste comando (nunca passa de 20/h)');
+  console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 15, max 20 sem proxy)');
+  console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
+  console.log('  proxies [status|add --file F|add linha...|clear]  pool de proxies por conta/IP (http/socks5) — base do turbo 80/h');
+  console.log('  --rate H                                atalho: aplica o teto de contas/hora neste comando (sem proxy nunca passa de 20/h; com N proxies vai ate N*15/h)');
   console.log('  --no-caveman                            nao instala o plugin Caveman nesta rodada (padrao: instala em toda conta)');
   console.log('  --json                                  saida em JSON');
 }
@@ -61,6 +64,36 @@ async function main() {
     case 'rate': {
       const arg = argv[1] && !argv[1].startsWith('--') ? argv[1] : flag('rate');
       if (arg) out(setRate(arg)); else out({ ...paceStatus(), config: paceConfig() });
+      break;
+    }
+    case 'turbo': {
+      const arg = argv[1] && !argv[1].startsWith('--') ? argv[1] : '80';
+      const r = setRate(arg);
+      const need = r.perIpCap ? Math.ceil(r.hourlyCap / 15) : 0;
+      out({ ...r, turbo: r.hourlyCap >= 60, proxies_necessarios_para_este_rate: need, dica: r.clamped ? 'adicione proxies: node bin/m-todo.js proxies add --file proxies.txt (1 por linha) e rode turbo de novo' : 'turbo ativo: geracao/login distribuem por IP (bucket) com jitter; cada IP respeita ' + r.perIpCap + '/h' });
+      break;
+    }
+    case 'proxies': {
+      const sub = argv[1] || 'status';
+      if (sub === 'status') { out({ ...proxyStatus(), turboMaxPerHour: listProxies().length * 15, pace: paceConfig() }); break; }
+      if (sub === 'clear') { out({ ok: true, ...clearProxies() }); break; }
+      if (sub === 'add') {
+        const file = flag('file');
+        let lines = [];
+        if (file) {
+          const txt = fs.readFileSync(path.resolve(process.cwd(), file), 'utf8');
+          lines = txt.split(/\r?\n/);
+        } else {
+          lines = argv.slice(2).filter(a => !a.startsWith('--') && a !== file);
+          if (flag('file')) lines = lines.filter(a => a !== flag('file'));
+        }
+        // remove args que sao valor de --file
+        const fv = flag('file'); if (fv) lines = lines.filter(a => a !== fv);
+        const r = addProxies(lines);
+        out({ ok: true, ...r, turboMaxPerHour: r.total * 15, exemplo: 'agora: node bin/m-todo.js turbo 80' });
+        break;
+      }
+      console.log('proxies status | proxies add --file proxies.txt | proxies add http://user:pass@host:port ... | proxies clear');
       break;
     }
     case 'wizard': {
@@ -145,17 +178,14 @@ async function main() {
       const rawN = argv[1] && !argv[1].startsWith('--') ? argv[1] : (flag('count') || 1);
       const n = Math.max(1, Math.min(7000, parseInt(rawN, 10) || 1));
       // padrao: segundo plano (headless). Use --visible para ver a janela.
-      const launched = await launchPersistent('.m-todo/profiles/gen', { headless: !has('visible'), log: (m) => console.log('  ' + m) });
-      const ctx = launched.context;
-      const page = ctx.pages()[0] || await ctx.newPage();
-      let ok = false;
+      // com proxies: um browser headless por IP (bucket) para o teto ser por IP mesmo.
+      const gen = makeGenLauncher({ headless: !has('visible'), log: (m) => console.log('  ' + m) });
       try {
-        const res = await createAccounts(page, n, { log: (m) => console.log(m), pace: !has('no-pace') });
-        out(res); ok = true;
+        const res = await createAccounts(null, n, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch });
+        out(res);
       } catch (e) {
         console.error('gen falhou: ' + String(e.message || e));
-        console.error('a janela continua aberta (nao fecha sozinha)');
-      } finally { if (ok) await ctx.close().catch(() => {}); }
+      } finally { await gen.closeAll().catch(() => {}); }
       break;
     }
     case 'auto': {
@@ -176,18 +206,14 @@ async function main() {
       if (have < want) {
         out({ step: 'gen', target: want, have, faltam: want - have, reason: 'enchendo o pool ate o alvo escolhido' });
         s.target = want; save(s);
-        let ctx = null;
+        const gen = makeGenLauncher({ headless: !has('visible'), log: (m) => console.log('  ' + m) });
         try {
-          // geracao roda em segundo plano (headless) para nao atrapalhar o uso do app; --visible mostra a janela
-          const launched = await launchPersistent('.m-todo/profiles/gen', { headless: !has('visible'), log: (m) => console.log('  ' + m) });
-          ctx = launched.context;
-          const page = ctx.pages()[0] || await ctx.newPage();
-          await createAccounts(page, want, { log: (m) => console.log(m), pace: !has('no-pace') });
+          // geracao roda em segundo plano (headless), um browser por IP quando ha proxies; --visible mostra a janela
+          await createAccounts(null, want, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch });
         } catch (e) {
           console.error('auto: geracao falhou: ' + String((e && e.message) || e));
-          console.error('  a janela (se abriu) fica aberta para voce ver o que aconteceu');
         } finally {
-          if (ctx) await ctx.close().catch(() => {});
+          await gen.closeAll().catch(() => {});
         }
         s = load();
         s.target = want; save(s);
@@ -230,6 +256,7 @@ async function main() {
       const s = load();
       checks.pool = { total: (s.accounts || []).length, com_email: (s.accounts || []).filter(a => a.email).length };
       checks.pace = paceStatus();
+      checks.proxies = proxyStatus();
       // 6) veredito
       const http = checks.claude_http || {};
       if (http.challenge) checks.veredito = 'Cloudflare challenge ativo (normal em fetch HTTP; NAO e bloqueio de IP) — rode com o browser (Camoucat). Se o browser mostrar ERR_BLOCKED_BY_RESPONSE, e deteccao de automacao: use Camoucat (ANTIDETECT=camoucat) e apague .m-todo/profiles';
