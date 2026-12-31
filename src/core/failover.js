@@ -5,6 +5,7 @@
 import { Pool } from './pool.js';
 import { switchAccount } from './cookies.js';
 import { matchExhaustText } from './usage.js';
+import { saveHandoff, clearHandoff, continuationPrompt, extractPartialFromPage, loadHandoff } from './handoff.js';
 
 /** Detecta se a tarefa/erro estourou o limite (texto/HTTP/erro). */
 export function isLimitFailure(err) {
@@ -20,9 +21,12 @@ export function isLimitFailure(err) {
  * @param {Function} fn - async (page, account) => result; deve lancar/retornar erro em limite
  * @param {object} opts - { provider, log, maxTries }
  */
-export async function withLimitFailover(page, ctx, fn, { provider = 'claude', log = () => {}, maxTries = 20 } = {}) {
+export async function withLimitFailover(page, ctx, fn, { provider = 'claude', log = () => {}, maxTries = 20, prompt = null, resume = true } = {}) {
   const tried = new Set();
   let lastErr = null;
+  // handoff: se veio de uma conta interrompida por limite, a proxima conta recebe a continuacao (de onde parou)
+  let handoff = resume ? loadHandoff() : null;
+  let handedOff = false;
   for (let i = 0; i < maxTries; i++) {
     const pool = new Pool();
     const avail = pool.available(provider).filter(a => a.email && !tried.has(a.id));
@@ -41,7 +45,10 @@ export async function withLimitFailover(page, ctx, fn, { provider = 'claude', lo
           if (!ra || !ra.ok) { log('  ↻ contingencia: nao consegui reativar ' + (acc.email || acc.id) + ' (' + String((ra && ra.error) || '?').slice(0, 80) + ') — pulando'); continue; }
         }
       }
-      const r = await fn(page, acc);
+      // se ha handoff (tarefa interrompida no meio), esta conta recebe o prompt de CONTINUACAO (de onde parou)
+      let usePrompt = handoff ? continuationPrompt(handoff) : null;
+      if (usePrompt && !handedOff) log('  ↻ continuando de onde parou (' + (handoff.partial ? handoff.partial.length + ' chars ja respondidos' : 'sem texto parcial') + ') na conta ' + (acc.email || acc.id));
+      const r = await fn(page, acc, usePrompt);
       if (r && r.limit) throw Object.assign(new Error('limite: ' + (r.reason || 'limite')), { limit: true });
       // verificacao de limite no uso real: conta esgotou (429/402/limite na pagina) -> troca e CONTINUA
       try {
@@ -50,12 +57,21 @@ export async function withLimitFailover(page, ctx, fn, { provider = 'claude', lo
         const ex = org ? await checkAccountExhausted(page, org, { watcher: null }).catch(() => ({ exhausted: false })) : { exhausted: false };
         if (ex.exhausted) throw Object.assign(new Error('limite (' + (ex.reason || 'limite') + ')'), { limit: true });
       } catch (e) { if (e && e.limit) throw e; }
-      return { ok: true, account: acc, result: r };
+      if (handedOff || handoff) clearHandoff();
+      return { ok: true, account: acc, result: r, continuation: !!handoff };
     } catch (e) {
       lastErr = e;
       if (isLimitFailure(e)) {
         pool.markExhausted(acc.id, String((e && e.message) || e).slice(0, 120));
-        log('  ↻ contingencia: limite na conta ' + (acc.email || acc.id) + ' — trocando para a proxima e continuando a tarefa');
+        // guarda o handoff (pergunta + resposta parcial lida do DOM) para a proxima conta continuar daqui
+        if (prompt) {
+          const partial = await extractPartialFromPage(page).catch(() => '');
+          handoff = saveHandoff({ prompt, partial, accountId: acc.id, reason: String((e && e.message) || e) });
+          handedOff = true;
+          log('  ↻ contingencia: limite na conta ' + (acc.email || acc.id) + ' — resposta parcial guardada (' + (partial ? partial.length + ' chars' : 'vazia') + '); trocando para a proxima e CONTINUANDO de onde parou');
+        } else {
+          log('  ↻ contingencia: limite na conta ' + (acc.email || acc.id) + ' — trocando para a proxima e continuando a tarefa');
+        }
         continue;
       }
       // erro nao-limite: tenta a proxima conta sem matar a atual
