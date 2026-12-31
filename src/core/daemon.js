@@ -12,7 +12,7 @@ import { load, save, log as stateLog } from './state.js';
 import { Pool } from './pool.js';
 import { createAccounts, makeGenLauncher } from './generator.js';
 import { runAccount } from '../workers/pool-worker.js';
-import { launchPersistent } from './antidetect.js';
+import { routerStep } from './router-pool.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clampTarget = (n) => Math.max(1, Math.min(7000, parseInt(n, 10) || 20));
@@ -244,6 +244,22 @@ export async function runDaemon(opts = {}) {
     const tgt = clampTarget(opts.target || s.target || s.total || target);
     const have = s.accounts.filter((a) => a.provider === 'claude' && a.email).length;
     say('ciclo ' + n + ': pool ' + have + '/' + tgt);
+    // --- roteador: esgotou uma conta? vai pra proxima; esgotou todas? cria mais e reativa ---
+    try {
+      const pool = new Pool();
+      const avail = pool.available('claude').filter(a => a.email).length;
+      const exh = pool.exhaustedAccounts('claude').length;
+      say('  contas disponiveis=' + avail + ' esgotadas(em geladeira)=' + exh);
+      if (avail === 0) {
+        say('  todas esgotaram — roteador vai criar contas novas');
+      }
+      const r = await routerStep({ parallel: 1, target: tgt, caveman: true, headless, log: (m) => say('  ' + String(m).trim()) });
+      say('  rodada: rotacionadas=' + r.rotated.length + ' esgotadas=' + r.exhausted + ' criadas=' + r.generated + ' disponiveis=' + r.available);
+      if (r.available === 0) return;
+      // ainda ha contas disponiveis: o roteador ja rotacionou/ativou — segue o ciclo normal (geracao se faltar)
+    } catch (e) {
+      say('  roteador falhou: ' + String((e && e.message) || e).slice(0, 140) + ' — seguindo o ciclo normal');
+    }
     if (have < tgt) {
       const gen = makeGenLauncher({ root, headless, log: (m) => say('  ' + m) });
       try {
