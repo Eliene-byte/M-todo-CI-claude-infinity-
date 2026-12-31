@@ -8,7 +8,7 @@
 // Config em .m-todo/pace.json · eventos em memoria+disco (poda > 2h).
 import fs from 'node:fs';
 import path from 'node:path';
-import { listProxies, coolingBuckets } from './proxies.js';
+import { listProxies, coolingBuckets, proxyCount } from './proxies.js';
 
 export const HARD_MAX_PER_HOUR = 20;        // teto sem proxy (1 IP)
 export const DEFAULT_PER_HOUR = 15;
@@ -21,12 +21,33 @@ const FILE = () => path.join(HOME(), 'pace.json');
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 
-function proxyCount() { return listProxies().length; }
-
 export function maxAllowedRate() {
   const p = proxyCount();
   if (!p) return HARD_MAX_PER_HOUR;
   return Math.min(ABSOLUTE_MAX_PER_HOUR, p * PER_IP_HARD_MAX);
+}
+
+/**
+ * Maximo de contas por minuto respeitando o teto duro por IP (15/h por IP).
+ * Sem proxy: 20/h = 0.33/min. Com N proxies: N*15/h. O demandado e' limitado a esse teto.
+ */
+export function maxRatePerMinute(wantPerMin = null) {
+  const p = proxyCount();
+  const hardPerMin = (p ? Math.min(ABSOLUTE_MAX_PER_HOUR, p * PER_IP_HARD_MAX) : HARD_MAX_PER_HOUR) / 60;
+  const want = Number(wantPerMin);
+  const picked = Number.isFinite(want) && want > 0 ? Math.min(want, hardPerMin) : hardPerMin;
+  return {
+    maxPerMinHard: Math.round(hardPerMin * 1000) / 1000,
+    wanted: Number.isFinite(want) && want > 0 ? want : null,
+    picked: Math.round(picked * 1000) / 1000,
+    perHour: Math.round(picked * 60 * 100) / 100,
+    hourlyCap: Math.round(picked * 60),
+    proxies: p,
+    perIpCap: perIpCap(Math.round(picked * 60), p),
+    secondsBetween: picked > 0 ? Math.round(60 / picked) : null,
+    clamped: Number.isFinite(want) && want > hardPerMin,
+    note: p ? 'cada IP fica <= 15/h; adicione mais proxies para passar de ' + Math.round(hardPerMin * 1000) / 1000 + '/min' : 'sem proxy o maximo e 20/h (0.33/min) — adicione proxies',
+  };
 }
 
 export function clampRate(n) {
