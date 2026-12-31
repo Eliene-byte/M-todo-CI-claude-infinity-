@@ -71,5 +71,11 @@ export function sealConfig(passphrase) {
 export function readSealedConfig(file, passphrase) {
   const p = path.join(DIR(), file + '.enc');
   if (!fs.existsSync(p)) return null;
-  try { return JSON.parse(decrypt(fs.readFileSync(p, 'utf8'), passphrase)); } catch { return null; }
+  try {
+    const raw = fs.readFileSync(p, 'utf8').trim();
+    // aceita tanto o formato {v,alg,at,data} quanto base64 puro (como o sealConfig grava)
+    let enc = raw;
+    try { const j = JSON.parse(raw); if (j && typeof j.data === 'string') enc = j.data; } catch {}
+    return JSON.parse(decrypt(enc, passphrase));
+  } catch { return null; }
 }
