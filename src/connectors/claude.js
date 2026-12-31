@@ -554,6 +554,22 @@ export async function completeLogin(page, email, mail, opts = {}) {
   return { ok: !!o, org: o, linkId: current.id, code: current.code || null, name: displayName, caveman };
 }
 
+// ---- login por cookie salvo (sem e-mail): reusa a sessao do claude.ai ----
+export async function cookieLogin(page, opts = {}) {
+  const onStep = opts.onStep || (() => {});
+  const sleepFn = opts.sleep || sleep;
+  try {
+    await gotoClaude(page, '/chat', onStep);
+    let o = null;
+    for (let i = 0; i < 4 && !o; i++) {
+      o = await org(page).catch(() => null);
+      if (!o) await sleepFn(700);
+    }
+    if (o) { onStep('sessao restaurada por cookie (sem e-mail)'); return { ok: true, org: o, via: 'cookie' }; }
+    return { ok: false };
+  } catch { return { ok: false }; }
+}
+
 export async function login(page, account, opts = {}) {
   const sleepFn = opts.sleep || sleep;
   const onStep = opts.onStep || (() => {});
