@@ -101,6 +101,14 @@ node bin/m-todo.js gen 80
 - **Rate mais conservador**: com proxies o `turbo 50` com 6 proxies = ~8/h por IP; `turbo 80` = 14/h
   por IP. Pra mirar risco baixo, prefira 10/h/IP (ex.: `turbo 60` com 6) e proxies residenciais
   de ASNs/provedores diferentes (nao 6 do mesmo pool).
+- **Rajada inicial**: com proxies, o `gen` dispara **1 vaga por IP livre em paralelo** logo de cara
+  (6 proxies = 6 contas geradas em ~15-20s) e depois segue no ritmo normal; cada IP continua <= 15/h.
+- **Jitter gaussiano** (±20%, pico no centro) no espacamento entre contas — parece mais organico que
+  um range fixo.
+- **Diversidade de proxy**: `proxies status` mostra `diversity.providers` e avisa quando os proxies
+  sao todos do mesmo provedor (o Cloudflare pode agrupar por ASN — 6 do mesmo pool nao valem 6 IPs).
+- **Dominios de e-mail**: `node bin/m-todo.js domains` mostra os 4 do inboxzu; `domains add meu.com`
+  adiciona dominios extras para diversificar (e o `gen` troca de dominio se o Claude recusar um).
 
 **Transparencia**: nao existe "100% anti-ban garantido" nem "3% garantido" — nenhuma ferramenta pode
 prometer um numero exato contra o Claude/Cloudflare. O que o turbo faz e diluir o sinal (IP diferente
