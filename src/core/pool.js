@@ -2,6 +2,9 @@ import { load, save } from './state.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
+// tempo padrao de "geladeira" de uma conta esgotada (limite de 5h normalmente volta antes; usa 4h30)
+export const DEFAULT_EXHAUST_COOLDOWN_MS = 4.5 * 3600 * 1000;
+
 // perfil de geracao tocou o claude.ai nas ultimas 24h? => conta recem-criada = aquecer no 1o login
 export function wasRecentlyGenerated() {
   try {
@@ -46,6 +49,29 @@ export class Pool {
   readyCount(provider = 'claude') { return this.state.accounts.filter(a => a.provider === provider && a.email).length; }
   emptySlots(provider = 'claude') { return this.state.accounts.filter(a => a.provider === provider && !a.email && a.slot).length; }
   markFailed(id) { for (const a of this.state.accounts) if (a.id === id) { a.active = false; a.failedAt = new Date().toISOString(); } save(this.state); return this.get(id); }
+  /** Marca a conta como ESGOTADA (limite de uso do Claude). Ela sai da rotacao; volta apos `until` (ou manual). */
+  markExhausted(id, reason = 'limite', cooldownMs = DEFAULT_EXHAUST_COOLDOWN_MS) {
+    const until = new Date(Date.now() + cooldownMs).toISOString();
+    for (const a of this.state.accounts) if (a.id === id) { a.exhausted = true; a.exhaustedAt = new Date().toISOString(); a.exhaustedUntil = until; a.exhaustedReason = String(reason || '').slice(0, 160); a.active = false; }
+    save(this.state); return this.get(id);
+  }
+  /** Contas disponiveis para uso (nao esgotadas/em cooldown). */
+  available(provider = 'claude') {
+    const now = Date.now();
+    return this.state.accounts.filter(a => a.provider === provider && a.email && (!a.exhausted || (a.exhaustedUntil && Date.parse(a.exhaustedUntil) <= now)));
+  }
+  /** Contas esgotadas (aguardando esfriar). */
+  exhaustedAccounts(provider = 'claude') {
+    const now = Date.now();
+    return this.state.accounts.filter(a => a.provider === provider && a.exhausted && (!a.exhaustedUntil || Date.parse(a.exhaustedUntil) > now));
+  }
+  /** Todos (ou uma provider) esgotados/as? */
+  allExhausted(provider = 'claude') {
+    const total = this.state.accounts.filter(a => a.provider === provider && a.email);
+    if (!total.length) return true;
+    const avail = this.available(provider);
+    return avail.length === 0;
+  }
   setName(id, name) { const a = this.get(id); if (a && name) { a.name = name; save(this.state); } return a; }
   markWarmed(id) { const a = this.get(id); if (a) { a.fresh = false; a.warmedAt = new Date().toISOString(); save(this.state); } return a; }
   markActive(id, org) { for (const a of this.state.accounts) a.active = (a.id === id); const acc = this.get(id); if (acc && org) acc.org = org; save(this.state); return acc; }
