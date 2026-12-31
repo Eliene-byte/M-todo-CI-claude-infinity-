@@ -15,6 +15,7 @@ import * as cloud from '../src/core/cloudstore.js';
 import * as cloudAuth from '../src/core/cloudauth.js';
 import * as lite from '../src/core/lite.js';
 import * as autotune from '../src/core/autotune.js';
+import * as rapid from '../src/core/rapid.js';
 import { syncConversations, listConversations } from '../src/core/conversations.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
@@ -58,6 +59,7 @@ function usage() {
   console.log('  watch [--interval MS] [--max N]        MONITORA a aba em uso: se o limite acabar na tela, marca a conta, troca para a proxima e continua (sem fechar aba)');
   console.log('  lite [on|off|status]                   modo economia p/ notebook fraco (1 browser, sem humanize, menos CPU)');
   console.log('  autotune [--profile eco|lite|normal]   identifica o notebook (CPU/RAM/disco/GPU) e escolhe o perfil sozinho');
+  console.log('  rapid [on|off]                         modo ULTRA RAPIDO: encurta esperas do fluxo (o teto anti-ban do pace continua)');
   console.log('  conversas sync [--id ID] | conversas list   salva as conversas das contas localmente (.m-todo/conversations)');
   console.log('  cloud login [--client-id ID]           login com DISCORD (OAuth2 user, sem bot): abre o navegador e autoriza (scope identify)');
   console.log('  cloud login-status | cloud dir [--dir PASTA]   quem esta logado / pasta de nuvem do backup (OneDrive/Drive/Dropbox)');
@@ -169,6 +171,12 @@ async function main() {
         break;
       }
       console.log('conversas list | conversas sync [--id ID]');
+      break;
+    }
+    case 'rapid': {
+      const sub = argv[1] || 'status';
+      if (sub === 'on' || sub === 'off') out({ ok: true, ...rapid.setRapid(sub === 'on'), ...rapid.rapidStatus() });
+      else out(rapid.rapidStatus());
       break;
     }
     case 'autotune': {
