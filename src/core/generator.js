@@ -7,6 +7,7 @@ import { gotoClaude, submitEmailAndWait } from '../connectors/claude.js';
 import { newestMessage } from './inbox.js';
 import { paceWait } from './pace.js';
 import * as progress from './progress.js';
+import { fast } from './rapid.js';
 import { isLite as liteIsLite } from './lite.js';
 const requireLite = () => ({ mode: () => (liteIsLite() ? 'lite' : 'normal') });
 import { listProxies, coolingBuckets, freeBuckets } from './proxies.js';
@@ -156,7 +157,7 @@ export async function createAccounts(page, target, { addToPool = true, log = con
           if (ex.length && attempt === 0) { email = local + '@' + ex[Math.floor(Math.random() * ex.length)]; log('  ↻ dominio recusado — tentando ' + email.split('@')[1]); continue; }
         }
       }
-      let wait = 700;
+      let wait = fast(700);
       for (let w = 0; w < 18; w++) {
         magic = await newestLink(email);
         if (magic) break;
