@@ -52,6 +52,19 @@ node bin/m-todo.js auto --gen 20 --parallel 1
 - sem chave configurada, o captcha cai na espera humana (o fluxo continua quando voce resolver na janela)
 - `node bin/m-todo.js doctor` mostra `captcha: { provider, api_key, automatico }`
 
+## Download do Camoucat (pula se ja tem, rapido se falta)
+
+```bash
+node bin/m-todo.js camoucat status        # mostra browser + geoip instalados
+node bin/m-todo.js camoucat fetch         # nao baixa nada se ja existe; senao baixa rapido
+node bin/m-todo.js camoucat fetch --force --conns 16
+```
+
+- Se o browser (`camoucat.exe`) e o GeoIP (`.mmdb`) ja estao no cache, o comando retorna em milissegundos e **nao baixa nada**.
+- Se falta: baixa em paralelo com Range (16 conexoes), testando espelhos do GitHub (`cdn.gh-proxy.org`, `tvv.tw`, `fastgit.cc`, `gh-proxy.com`, ...) e usando o mais rapido; o link direto fica de reserva. Verifica sha256, extrai e marca o build como ativo.
+- Falhou o caminho rapido? Cai no `npx camoucat fetch` oficial.
+- Espelhos custom: `set CAMOUCAT_MIRRORS=https://meu-espelho/` (ou `none` para so link direto).
+
 ## Anti-detect (Camoucat)
 
 O M-todo usa o **Camoucat** (ex-Camoufox, open-source) como browser anti-detect:
