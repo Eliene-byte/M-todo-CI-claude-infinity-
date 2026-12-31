@@ -225,7 +225,8 @@ export async function runDaemon(opts = {}) {
   const initial = load();
   const target = clampTarget(opts.target || initial.target || initial.total || 20);
   const intervalMin = clampInterval(opts.intervalMin || initial.daemonInterval || 45);
-  const headless = !!opts.headless;
+  // padrao: janela visivel (tempo real). --headless = segundo plano, sem janela.
+  const headless = opts.headless === true;
   const maxCycles = Number(opts.cycles || 0) || Infinity;
   const once = !!opts.once;
 
