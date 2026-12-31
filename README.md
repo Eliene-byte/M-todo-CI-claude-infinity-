@@ -80,10 +80,27 @@ node bin/m-todo.js gen 80
 # ou continua:  node bin/m-todo.js daemon start --target 7000 --interval 10
 ```
 
-**Transparencia**: nao existe "100% anti-ban garantido" — nenhuma ferramenta pode prometer isso
-contra o Claude/Cloudflare. O que o turbo faz e diluir o sinal (IP diferente por conta, fingerprint
-por perfil, jitter, teto por IP, cookie-first). Com 6+ proxies residenciais de qualidade o risco cai
-muito e 80/h fica sustentavel; com proxy datacenter/ruim ou IP unico, o risco continua alto.
+**Anti-ban extra (pra empurrar o risco pra baixo)**
+- **Geo/locale por proxy**: `node bin/m-todo.js proxies geo` detecta o pais de cada proxy e grava
+  `.m-todo/proxies-geo.json`; o Camoucat/Chromium abre com `locale` + `timezone` do pais do proxy
+  (ex.: proxy US -> `en-US` + `America/New_York`), em vez de `pt-BR` fixo. Sem isso, IP US falando
+  pt-BR ja e sinal. Paises de repente sem entrada no mapa caem em `en-US`.
+- **Detector de proxy queimado**: bucket cuja conta toma 403/recusa/bloqueio do Claude entra em
+  **geladeira 3h** (reincidencia: 12h) e sai da rotacao de novos disparos (o `paceWait` pula ele);
+  sucesso reaviva (`proxies status` mostra `issued`, `banned`, `cooling`). Se todos estiverem em
+  cooldown, o sistema volta a usar todos (melhor que travar).
+- **Aquecimento de conta nova**: conta recem-gerada (`fresh`) faz um passeio curto no claude.ai
+  (home + /new, com pausas aleatorias) antes do login por e-mail no primeiro uso; depois vira
+  cookie de sessao e o login seguinte e cookie-first.
+- **Rate mais conservador**: com proxies o `turbo 50` com 6 proxies = ~8/h por IP; `turbo 80` = 14/h
+  por IP. Pra mirar risco baixo, prefira 10/h/IP (ex.: `turbo 60` com 6) e proxies residenciais
+  de ASNs/provedores diferentes (nao 6 do mesmo pool).
+
+**Transparencia**: nao existe "100% anti-ban garantido" nem "3% garantido" — nenhuma ferramenta pode
+prometer um numero exato contra o Claude/Cloudflare. O que o turbo faz e diluir o sinal (IP diferente
+por conta, fingerprint por perfil, locale/timezone do pais do proxy, jitter, teto por IP, geladeira
+de proxy queimado, aquecimento, cookie-first). Com 6+ proxies residenciais bons o risco cai muito;
+com proxy datacenter/ruim ou IP unico, o risco continua alto.
 Use `node bin/m-todo.js rate` para ver o uso por bucket/IP (`buckets`) e `--rate N` para ajustar.
 
 ## Criacao 100% automatica
