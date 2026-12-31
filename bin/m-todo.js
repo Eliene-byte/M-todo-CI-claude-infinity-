@@ -199,24 +199,20 @@ async function main() {
       if (!prompt) throw new Error('uso: m-todo task "sua pergunta"');
       const { runTaskWithFailover } = await import('../src/workers/pool-worker.js');
       const r = await runTaskWithFailover(async (page, acc, contPrompt) => {
+        const { sendMessage, waitForResponse, CHAT_ERRORS } = await import('../src/core/chatflow.js');
         const toSend = contPrompt || prompt;
-        const pm = page.locator('.ProseMirror').first();
-        await pm.waitFor({ timeout: 30000 });
-        await pm.click({ timeout: 8000 }).catch(() => {});
-        await page.keyboard.type(toSend, { delay: 8 + Math.floor(Math.random() * 17) });
-        await new Promise(res => setTimeout(res, 300));
-        const btn = page.locator('button[aria-label="Enviar mensagem"], button[aria-label="Send message"]').first();
-        if (await btn.count()) await btn.click({ timeout: 5000 }).catch(() => {}); else await page.keyboard.press('Enter');
-        // espera a resposta comecar (aparece "O Claude respondeu"/"Claude answered" OU texto novo)
-        const deadline = Date.now() + 180000;
-        let txt = '';
-        while (Date.now() < deadline) {
-          txt = await page.evaluate(() => document.body?.innerText || '').catch(() => '');
-          if (/O Claude respondeu|Claude answered/i.test(txt) && txt.length > 200) break;
-          await new Promise(res => setTimeout(res, 1200));
-        }
-        return { ok: true, done: /O Claude respondeu|Claude answered/i.test(txt), continued: !!contPrompt, snippet: txt.slice(-400) };
-      }, { log: (m) => console.log('  ' + String(m).trim()), prompt });
+        const s = await sendMessage(page, toSend, { log: (m) => console.log('  ' + m) }).catch(e => {
+          if (e && e.code === CHAT_ERRORS.LIMIT) return { limit: true };
+          if (e && (e.code === CHAT_ERRORS.CLOUDFLARE || e.code === CHAT_ERRORS.NETWORK)) throw Object.assign(new Error(String(e.message || e)), { retryable: true });
+          throw e;
+        });
+        if (s && s.limit) return { limit: true };
+        const w = await waitForResponse(page, { timeoutMs: 240000, beforeTurnLen: s.beforeTurnLen, log: (m) => console.log('  ' + m) });
+        if (w.limit) return { limit: true, reason: 'limite detectado na resposta' };
+        if (w.cut) throw Object.assign(new Error('stream cortado (resposta interrompida)'), { retryable: true });
+        if (w.empty) throw Object.assign(new Error('resposta vazia'), { retryable: true });
+        return { ok: !!w.ok, done: !!w.done, continued: !!contPrompt, text: w.text, snippet: String(w.text || '').slice(-400) };
+      }, { log: (m) => console.log('  ' + String(m).trim()), prompt }).catch(e => ({ ok: false, error: String((e && e.message) || e) }));
       out({ ok: r.ok, account: r.account ? { id: r.account.id, email: r.account.email } : null, continuation: !!r.continuation, result: r.result || null, error: r.error || null });
       break;
     }
