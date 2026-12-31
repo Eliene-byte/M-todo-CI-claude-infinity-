@@ -4,6 +4,7 @@
 // codigo no campo #code da tela de login (data-step="code") -> clica verificar -> aceita tudo -> /chat + org
 import { randomUUID } from 'node:crypto';
 import { newestMessage } from '../core/inbox.js';
+import { installCaveman } from '../core/caveman.js';
 
 const ORGS = '/api/organizations';
 export const id = 'claude';
@@ -285,11 +286,12 @@ async function handleLinkTab(lp, email, onStep, sleepFn = sleep) {
 }
 
 // ---- aceita tudo (cookies, termos, onboarding, confirmacao de email) ate /chat ----
-export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () => {}, sleepFn = sleep } = {}) {
+export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () => {}, sleepFn = sleep, name = '' } = {}) {
   const deadline = Date.now() + timeoutMs;
   let lastAct = '';
+  const displayName = String(name || '').trim() || (String(email || '').split('@')[0] || 'user');
   while (Date.now() < deadline) {
-    const st = await page.evaluate((emailArg) => {
+    const st = await page.evaluate(({ emailArg, nameArg }) => {
       const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
       const enabled = (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
       const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -366,7 +368,8 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
         if (input && !/email/i.test((input.getAttribute('autocomplete') || '') + ' ' + (input.name || '') + ' ' + (input.id || ''))) {
           if (!input.value) {
             const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-            set.call(input, String(emailArg || '').split('@')[0] || 'user');
+            const val = nameArg || (String(emailArg || '').split('@')[0] || 'user');
+            set.call(input, val);
             input.dispatchEvent(new Event('input', { bubbles: true }));
             input.dispatchEvent(new Event('change', { bubbles: true }));
             return { action: 'name' };
@@ -380,14 +383,14 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
       b = clickRe(/^(Ignorar|Dismiss|Fechar|Close)$/i);
       if (b) return { action: 'dismiss:' + b };
       return { action: null };
-    }, email).catch(() => ({ action: null }));
+    }, { emailArg: email, nameArg: displayName }).catch(() => ({ action: null }));
 
     if (st.done) return true;
     if (st.action && st.action !== lastAct) {
       onStep && onStep('onboarding: ' + st.action);
       lastAct = st.action;
     }
-    await sleepFn(st.action ? 350 : 400);
+    await sleepFn(st.action ? 200 : 250);
   }
   return await page.evaluate(() => location.pathname.startsWith('/chat')).catch(() => false);
 }
@@ -519,9 +522,12 @@ export async function completeLogin(page, email, mail, opts = {}) {
   }
   if (!finalPage) throw new Error('login nao concluiu: ' + (lastReason || 'link/codigo sem resposta'));
 
+  // nome da conta: padrao do Claude (prefixo do e-mail) — sem mudar nome
+  const displayName = String(opts.name || '').trim() || (String(email || '').split('@')[0] || 'user');
+
   // aceita tudo (termos, cookies, onboarding) ate cair em /chat
   onStep('aceitando tudo ate entrar no Claude');
-  const inChat = await acceptAll(finalPage, email, { timeoutMs: opts.acceptTimeoutMs || 150000, onStep, sleepFn });
+  const inChat = await acceptAll(finalPage, email, { timeoutMs: opts.acceptTimeoutMs || 150000, onStep, sleepFn, name: displayName });
 
   let o = null;
   for (let i = 0; i < 15 && !o; i++) {
@@ -532,7 +538,20 @@ export async function completeLogin(page, email, mail, opts = {}) {
     const snippet = await finalPage.evaluate(() => (document.body?.innerText || '').slice(0, 200)).catch(() => '');
     onStep('aviso: org nao apareceu (pagina: ' + String(snippet).replace(/\s+/g, ' ').trim().slice(0, 90) + ')');
   }
-  return { ok: !!o, org: o, linkId: current.id, code: current.code || null };
+
+  // instala o plugin/skill Caveman por padrao em toda conta (desliga com opts.caveman === false)
+  let caveman = null;
+  if (o && opts.caveman !== false) {
+    try {
+      caveman = await installCaveman(finalPage, o, { onStep, timeoutMs: opts.cavemanTimeoutMs || 45000, preferences: opts.cavemanPreferences !== false });
+      if (caveman.ok) onStep('caveman: instalado e ativado');
+      else onStep('caveman: aviso — ' + String(caveman.error || 'nao instalou'));
+    } catch (e) {
+      caveman = { ok: false, error: String((e && e.message) || e).slice(0, 120) };
+      onStep('caveman: aviso — ' + caveman.error);
+    }
+  }
+  return { ok: !!o, org: o, linkId: current.id, code: current.code || null, name: displayName, caveman };
 }
 
 export async function login(page, account, opts = {}) {
@@ -576,7 +595,7 @@ export async function login(page, account, opts = {}) {
       if (/n\u00e3o parece estar correto|doesn.t look right|invalid email|e-mail inv[a\u00e1]lido/i.test(st.body)) throw new Error('e-mail recusado pelo Claude: ' + st.body.slice(0, 120));
       if (st.err) throw new Error('erro na tela de login: ' + st.err);
     }
-    await sleepFn(400);
+    await sleepFn(250);
   }
   if (!ready) {
     const snippet = await page.evaluate(() => (document.body?.innerText || '').slice(0, 240)).catch(() => '');
@@ -586,11 +605,11 @@ export async function login(page, account, opts = {}) {
 
   // pega o e-mail mais novo do Claude no inbox (link e/ou codigo)
   let mail = null;
-  let waitMs = 1500;
-  for (let i = 0; i < 16 && !mail; i++) {
+  let waitMs = 700;
+  for (let i = 0; i < 20 && !mail; i++) {
     mail = await newestMessage(email, opts.inboxUrl).catch(() => null);
     if (!mail) await sleepFn(waitMs);
-    waitMs = Math.min(Math.round(waitMs * 1.6), 8000);
+    waitMs = Math.min(Math.round(waitMs * 1.45), 4000);
   }
   if (!mail && opts.latestMagicLink) {
     for (let i = 0; i < 6 && !mail; i++) {
@@ -602,5 +621,9 @@ export async function login(page, account, opts = {}) {
   if (!mail) throw new Error('sem e-mail do Claude no inbox (link/codigo)');
   onStep('e-mail do Claude recebido (id ' + mail.id + ')' + (mail.code ? ' · codigo ' + mail.code : '') + (mail.link ? ' · link capturado' : ''));
 
-  return completeLogin(page, email, mail, { onStep, sleepFn, inboxUrl: opts.inboxUrl, acceptTimeoutMs: opts.acceptTimeoutMs });
+  return completeLogin(page, email, mail, {
+    onStep, sleepFn, inboxUrl: opts.inboxUrl, acceptTimeoutMs: opts.acceptTimeoutMs,
+    name: account.name || opts.name || null,
+    caveman: opts.caveman, cavemanTimeoutMs: opts.cavemanTimeoutMs,
+  });
 }
