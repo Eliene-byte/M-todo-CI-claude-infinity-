@@ -1,4 +1,4 @@
-// multi-perfil: Playwright com janela VISIVEL (headless false) — tudo a vista
+﻿// multi-perfil: Playwright com janela VISIVEL (headless false) — tudo a vista
 import path from 'node:path';
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -284,7 +284,7 @@ export async function runPool(provider, parallel = 1, opts = {}) {
       const blocked = new Set([...coolingBuckets()]);
       appProxy = px.find((_, i) => !blocked.has(i)) || px[0] || null;
     }
-    const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: opts.headless === true, log: (m) => step('2/5', m), proxy: appProxy });
+    const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app-auto'), { headless: opts.headless === true, log: (m) => step('2/5', m), proxy: appProxy });
     sharedCtx = launched.context;
     // NAO usa a aba do usuario: abre uma aba propria da automacao (a aba que o usuario esta vendo fica intacta)
     sharedPage = opts.sharedPage || await sharedCtx.newPage();
