@@ -1,7 +1,8 @@
 // src/core/daemon.js — modo continuo: mantem o pool no alvo sozinho, em segundo plano.
 // Nao precisa abrir o app: um ciclo gera contas que faltam, ativa as pendentes e dorme.
 // Log em .m-todo/daemon.log · status em .m-todo/daemon.json · pid em .m-todo/daemon.pid
-// Autostart (Windows): atalho VBS na pasta Inicializar do usuario (sem admin) ou Tarefa Agendada.
+// Inicio: `daemon start/install` sobe o processo agora, sem autostart.
+// Autostart no logon (Windows: VBS na pasta Inicializar; ou Tarefa Agendada) SO com --autostart / --task.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -103,24 +104,27 @@ function daemonArgs({ target, intervalMin, headless }) {
   return parts;
 }
 
-export function installAutostart({ root = process.cwd(), target, intervalMin = 45, headless = false, task = false, startNow = true } = {}) {
+export function installAutostart({ root = process.cwd(), target, intervalMin = 45, headless = false, task = false, autostart = false, startNow = true } = {}) {
   const r = rootOf(root);
   const args = daemonArgs({ target, intervalMin, headless });
   const nodeExe = process.execPath;
   const script = path.join(r, 'bin', 'm-todo.js');
   const installed = [];
+  const wantBoot = !!(autostart || task);
 
   if (process.platform === 'win32') {
-    // 1) Pasta Inicializar (sem admin) — VBS roda escondido
-    fs.mkdirSync(startupDir(), { recursive: true });
-    const cmd = `"${nodeExe}" "${script}" ${args.join(' ')}`;
-    const vbs = [
-      'Set sh = CreateObject("WScript.Shell")',
-      `sh.CurrentDirectory = "${r}"`,
-      `sh.Run "${cmd.replace(/"/g, '""')}", 0, False`,
-    ].join('\r\n') + '\r\n';
-    fs.writeFileSync(vbsPath(), vbs, 'ascii');
-    installed.push({ kind: 'startup-vbs', path: vbsPath() });
+    if (wantBoot) {
+      // 1) Pasta Inicializar (sem admin) — VBS roda escondido no logon (SO com --autostart)
+      fs.mkdirSync(startupDir(), { recursive: true });
+      const cmd = `"${nodeExe}" "${script}" ${args.join(' ')}`;
+      const vbs = [
+        'Set sh = CreateObject("WScript.Shell")',
+        `sh.CurrentDirectory = "${r}"`,
+        `sh.Run "${cmd.replace(/"/g, '""')}", 0, False`,
+      ].join('\r\n') + '\r\n';
+      fs.writeFileSync(vbsPath(), vbs, 'ascii');
+      installed.push({ kind: 'startup-vbs', path: vbsPath() });
+    }
     // 2) Tarefa Agendada (opcional, --task)
     if (task) {
       const tr = `"${nodeExe}" "${script}" ${args.join(' ')}`;
@@ -129,12 +133,15 @@ export function installAutostart({ root = process.cwd(), target, intervalMin = 4
       else installed.push({ kind: 'task-scheduler', error: String(c.stderr || c.stdout || '').trim().slice(0, 120) });
     }
     if (startNow) {
-      // dispara o daemon agora, escondido, pelo proprio VBS
-      spawn('wscript.exe', [vbsPath()], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      // dispara o daemon agora, escondido, direto pelo node (nao depende de VBS/autostart)
+      const child = spawn(nodeExe, [script, ...args], { cwd: r, detached: true, stdio: 'ignore', windowsHide: true });
+      child.unref();
+      return { ok: true, started: true, pid: child.pid || null, autostart: wantBoot, installed, root: r, args };
     }
   } else if (process.platform === 'darwin') {
-    fs.mkdirSync(startupDir(), { recursive: true });
-    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+    if (wantBoot) {
+      fs.mkdirSync(startupDir(), { recursive: true });
+      const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>com.mtodo.daemon</string>
@@ -143,19 +150,22 @@ export function installAutostart({ root = process.cwd(), target, intervalMin = 4
 <key>RunAtLoad</key><true/>
 </dict></plist>
 `;
-    const f = path.join(startupDir(), 'com.mtodo.daemon.plist');
-    fs.writeFileSync(f, plist, 'utf8');
-    installed.push({ kind: 'launchd', path: f });
+      const f = path.join(startupDir(), 'com.mtodo.daemon.plist');
+      fs.writeFileSync(f, plist, 'utf8');
+      installed.push({ kind: 'launchd', path: f });
+    }
     if (startNow) spawn(nodeExe, [script, ...args], { cwd: r, detached: true, stdio: 'ignore' }).unref();
   } else {
-    fs.mkdirSync(startupDir(), { recursive: true });
-    const f = desktopFile();
-    const lex = [nodeExe, script, ...args].map((a) => `"${a}"`).join(' ');
-    fs.writeFileSync(f, `[Desktop Entry]\nType=Application\nName=M-todo Daemon\nExec=${lex}\nPath=${r}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`, 'utf8');
-    installed.push({ kind: 'xdg-autostart', path: f });
+    if (wantBoot) {
+      fs.mkdirSync(startupDir(), { recursive: true });
+      const f = desktopFile();
+      const lex = [nodeExe, script, ...args].map((a) => `"${a}"`).join(' ');
+      fs.writeFileSync(f, `[Desktop Entry]\nType=Application\nName=M-todo Daemon\nExec=${lex}\nPath=${r}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`, 'utf8');
+      installed.push({ kind: 'xdg-autostart', path: f });
+    }
     if (startNow) spawn(nodeExe, [script, ...args], { cwd: r, detached: true, stdio: 'ignore' }).unref();
   }
-  return { ok: true, installed, root: r, args };
+  return { ok: true, installed, root: r, args, autostart: wantBoot, started: !!startNow };
 }
 
 export function uninstallAutostart() {
@@ -267,7 +277,7 @@ export async function runDaemon(opts = {}) {
       for (const acc of pending) {
         if (stopping) break;
         try {
-          const r = await runAccount(acc, { headless, keepOpenOnFail: false });
+          const r = await runAccount(acc, { headless, keepOpenOnFail: false, captchaTimeoutMs: 120000 });
           if (r && r.ok) { pool.markActive(acc.id, r.org || null); say('  ativa: ' + acc.email + ' (org ' + String(r.org || '').slice(0, 8) + ')'); }
           else { pool.markFailed(acc.id); say('  falhou: ' + acc.email + ' — ' + String(r && r.error || 'sem org').slice(0, 120)); }
         } catch (e) {
