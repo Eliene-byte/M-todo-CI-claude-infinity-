@@ -56,6 +56,25 @@ node bin/m-todo.js vault save --pass S     # cofre cifrado inclui os cookies
 - O alvo do pool agora vai ate **7000 contas** (wizard, `--gen N`, `auto`, `daemon --target N`).
 - `daemon start --target 7000` mantem a criacao/ativacao em segundo plano respeitando o teto anti-ban (`rate`, padrao 15/h, max 20/h).
 
+## Conversas salvas + Discord + barra de progresso
+
+- **Conversas das contas (inclusive antigas)**: `src/core/conversations.js` le a lista de conversas da conta
+  pela API no contexto dela e grava em `.m-todo/conversations/<id>.json` (merge — nunca perde conversa
+  antiga). Roda sozinho a cada login/troca no navegador; manual: `node bin/m-todo.js conversas sync [--id ID]`
+  e `node bin/m-todo.js conversas list`.
+- **Discord (nuvem)**: `src/core/cloudstore.js` guarda TUDO (contas + cookies + conversas) num backup
+  `m-todo-backup.json` no canal do bot. O `cloud setup` gera o link OAuth **no terminal e COPIA para a
+  area de transferencia** antes de qualquer automacao (abra no navegador e autorize). Depois:
+  `node bin/m-todo.js cloud setup --client-id SEU_ID` → autorize → `cloud setup --token TOKEN --channel CH_ID`
+  → `cloud push` / `cloud pull`. O `runAccount` faz `syncCloud` automatico apos cada conta (local sempre;
+  Discord se configurado). `cloud pull` restaura contas, cookies e conversas noutra maquina — a ultima
+  conta ativa e as conversas dela vem junto.
+- **Barra de progresso com %**: `src/core/progress.js` (`[██████░░░░░░░░░░░░░░] 45% 9/20`). Aparece no
+  `gen`/`auto`/`loop`/`daemon` (contas da onda) e o `MTODO-SETUP.bat` v30 mostra a barra com porcentagem
+  em TODAS as etapas antes de usar.
+- **Nada em segundo plano**: `gen`/`auto`/`loop`/`daemon` abrem a janela visivel por padrao (criacao e
+  ativacao a vista). `--headless` continua existindo para quem quiser esconder.
+
 ## Rotacao automatica: esgotou a conta -> proxima; esgotou todas -> cria mais
 
 - `node bin/m-todo.js loop` (ou `daemon start`, que usa o mesmo roteador) roda o ciclo infinito:
