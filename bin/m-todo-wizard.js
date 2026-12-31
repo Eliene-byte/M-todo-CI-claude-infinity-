@@ -49,10 +49,10 @@ async function main() {
   const name = await ask(C.ink + '  Seu nome: ' + C.off);
   let total = 1;
   for (let tries = 0; tries < 20; tries++) {
-    const nStr = await ask(C.ink + '  Quantas contas no pool? [1-60]: ' + C.off);
+    const nStr = await ask(C.ink + '  Quantas contas no pool? [1-7000]: ' + C.off);
     if (nStr === '') { total = 1; break; }
-    if (!/^[0-9]+$/.test(nStr)) { console.log(C.dim + '  ! digite so numeros (1 a 60)' + C.off); continue; }
-    total = Math.max(1, Math.min(60, parseInt(nStr, 10)));
+    if (!/^[0-9]+$/.test(nStr)) { console.log(C.dim + '  ! digite so numeros (1 a 7000)' + C.off); continue; }
+    total = Math.max(1, Math.min(7000, parseInt(nStr, 10)));
     break;
   }
   const pass = await ask(C.ink + '  Senha do cofre (salva tudo cifrado): ' + C.off);
