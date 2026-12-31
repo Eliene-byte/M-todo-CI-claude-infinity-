@@ -362,6 +362,8 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
       const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
       const enabled = (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
       const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+      // /onboarding e' o mesmo pos-login que /chat: nao fica preso esperando o redirect
+      if (location.pathname.startsWith('/onboarding')) return { done: true, action: 'onboarding-ok' };
       const clickRe = (re) => {
         const els = [...document.querySelectorAll('button,a,[role=button],input[type=submit]')];
         const el = els.find(x => vis(x) && enabled(x) && !/cookie/i.test(norm(x.textContent || x.value || '')) && re.test(norm(x.textContent || x.value || '')));
@@ -460,7 +462,7 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
     }
     await sleepFn(st.action ? 200 : 250);
   }
-  return await page.evaluate(() => { const p = location.pathname; return p.startsWith('/chat') || p === '/new' || p.startsWith('/new/'); }).catch(() => false);
+  return await page.evaluate(() => { const p = location.pathname; return p.startsWith('/chat') || p === '/new' || p.startsWith('/new/') || p.startsWith('/onboarding'); }).catch(() => false);
 }
 
 // pede reenvio do e-mail na tela "Confira seu e-mail" e espera chegar um e-mail mais novo que o atual
@@ -601,6 +603,11 @@ export async function completeLogin(page, email, mail, opts = {}) {
   for (let i = 0; i < 15 && !o; i++) {
     o = await org(finalPage).catch(() => null);
     if (!o) await sleepFn(2000);
+  }
+  // se parou em /onboarding (pos-login), navega pro /chat pra ficar num lugar usavel e pegar a org
+  if (!o || /\/onboarding/.test(finalPage.url() || '')) {
+    await finalPage.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    for (let i = 0; i < 5 && !o; i++) { o = await org(finalPage).catch(() => null); if (!o) await sleepFn(1000); }
   }
   if (!o && !inChat) {
     const snippet = await finalPage.evaluate(() => (document.body?.innerText || '').slice(0, 200)).catch(() => '');
