@@ -13,7 +13,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
  *  2) se TODAS esgotaram, cria mais (createAccounts) e repete
  * @returns {Promise<{rotated:Array, generated:number, exhausted:number, available:number}>}
  */
-export async function routerStep({ provider = 'claude', parallel = 1, target = null, caveman = true, headless = false, log = console.log, genOpts = {}, poolOpts = {} } = {}) {
+export async function routerStep({ provider = 'claude', parallel = 1, target = null, caveman = true, headless = false, log = console.log, genOpts = {}, poolOpts = {}, run = null } = {}) {
   const pool = new Pool();
   const tgt = Math.max(1, Math.min(7000, parseInt(target || pool.state.target || pool.state.total || 20, 10) || 20));
   const out = { rotated: [], generated: 0, exhausted: 0, available: 0 };
@@ -22,7 +22,21 @@ export async function routerStep({ provider = 'claude', parallel = 1, target = n
   let avail = pool.available(provider).filter(a => a.email);
   out.available = avail.length;
   if (avail.length) {
-    out.rotated = await runPool(provider, parallel, { ...poolOpts, caveman, headless });
+    if (typeof run === 'function') {
+      // permite injetar um executor (testes / modo simulado)
+      const p = new Pool();
+      for (const acc of avail) {
+        const r = await run(acc);
+        out.rotated.push(r);
+        if (r && r.ok) {
+          if (r.name) p.setName(acc.id, r.name);
+          p.markActive(acc.id, r.org || null);
+        } else if (r && r.exhausted) p.markExhausted(acc.id, r.exhaustedReason || r.reason || 'limite');
+        else p.markFailed(acc.id);
+      }
+    } else {
+      out.rotated = await runPool(provider, parallel, { ...poolOpts, caveman, headless });
+    }
     out.exhausted = out.rotated.filter(r => r && r.exhausted).length;
     out.available = pool.available(provider).filter(a => a.email).length;
   }
@@ -54,16 +68,16 @@ export async function routerStep({ provider = 'claude', parallel = 1, target = n
  * Laco continuo: rotaciona -> esgotou tudo? cria mais -> volta a rotacionar.
  * Para com stop() (SIGINT, daemon stop, ou maxIterations).
  */
-export function startRouter({ provider = 'claude', parallel = 1, target = null, caveman = true, headless = false, intervalMs = 0, maxIterations = Infinity, log = console.log } = {}) {
+export function startRouter({ provider = 'claude', parallel = 1, target = null, caveman = true, headless = false, intervalMs = 0, maxIterations = Infinity, log = console.log, run = null } = {}) {
   let stopped = false;
   let n = 0;
-  const run = async () => {
+  const runLoop = async () => {
     while (!stopped && n < maxIterations) {
       n++;
       const t0 = Date.now();
       log('  ── rodada ' + n + ' ──');
       try {
-        const r = await routerStep({ provider, parallel, target, caveman, headless, log });
+        const r = await routerStep({ provider, parallel, target, caveman, headless, log, run });
         log('  rodada ' + n + ': rotacionadas=' + r.rotated.length + ' esgotadas=' + r.exhausted + ' criadas=' + r.generated + ' disponiveis=' + r.available + ' (' + ((Date.now() - t0) / 1000).toFixed(0) + 's)');
         if (!stopped && intervalMs > 0) await sleep(intervalMs);
       } catch (e) {
@@ -72,6 +86,6 @@ export function startRouter({ provider = 'claude', parallel = 1, target = null, 
       }
     }
   };
-  const done = run();
+  const done = runLoop();
   return { stop: () => { stopped = true; }, done, get iterations() { return n; } };
 }
