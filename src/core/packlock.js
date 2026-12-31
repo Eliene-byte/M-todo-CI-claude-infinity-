@@ -11,6 +11,7 @@ import { encrypt, decrypt } from './vault.js';
 const DIR = () => path.join(process.cwd(), '.m-todo');
 export const SECRET_FILES = ['cloud.json', 'cloud-auth.json', 'proxies.txt', 'extra-domains.txt', 'cookies', 'conversations', 'state.json', 'vault.json'];
 export function sealDir() { return process.cwd(); }
+export const __packlockVersion = 'bf32-v1';
 
 /** Empacota os segredos (state+cookies+conversas) num arquivo unico cifrado. */
 export function packSecrets(passphrase, outFile = null) {
@@ -70,7 +71,9 @@ export function sealConfig(passphrase, base = null) {
 
 /** Le config cifrada (cloud.json.enc) com a senha. */
 export function readSealedConfig(file, passphrase) {
-  const p = path.join(DIR(), file + '.enc');
+  // aceita 'cloud' ou 'cloud.json'
+  const name = /\.json$/.test(file) ? file : file + '.json';
+  const p = path.join(DIR(), name + '.enc');
   if (!fs.existsSync(p)) return null;
   try {
     const raw = fs.readFileSync(p, 'utf8').trim();
