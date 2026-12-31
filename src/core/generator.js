@@ -3,7 +3,7 @@
 // e devolve { email, magicLink }. O chamador roda com Playwright (captcha nao e mais exigido).
 import path from 'node:path';
 import { Pool } from './pool.js';
-import { gotoClaude } from '../connectors/claude.js';
+import { gotoClaude, submitEmailAndWait } from '../connectors/claude.js';
 import { newestMessage } from './inbox.js';
 import { paceWait } from './pace.js';
 import { listProxies, coolingBuckets, freeBuckets } from './proxies.js';
@@ -93,15 +93,9 @@ export async function sendMagicLink(page, email, log) {
   await gotoClaude(page, '/login', log);
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
   await gotoClaude(page, '/login', log);
-  const inp = page.locator('input[type=email], input[name=email], input[autocomplete=email]').first();
-  await inp.waitFor({ timeout: 30000 });
-  await inp.fill(email);
-  await page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first().click();
-  // espera a tela de confirmacao (captcha nao e mais exigido; tolera se aparecer)
-  await page.waitForFunction(
-    () => /Confira seu e-mail/i.test(document.body.innerText || '') || !!document.querySelector('[data-step="sent"][data-active], [data-step="code"][data-active]') || !!document.querySelector('iframe[src*="hcaptcha"], .h-captcha'),
-    { timeout: 30000 }
-  ).catch(() => {});
+  // mesmo fluxo paciente do login: cookies -> espera hCaptcha -> digita -> clica -> confere "Confira seu e-mail"
+  const r = await submitEmailAndWait(page, email, (m) => log && log(m));
+  if (!r || !r.ok) throw new Error('verificacao do navegador falhou (hCaptcha): ' + ((r && r.reason) || 'sem confirmacao'));
   return true;
 }
 
