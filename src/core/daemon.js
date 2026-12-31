@@ -10,7 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { load, save, log as stateLog } from './state.js';
 import { Pool } from './pool.js';
-import { createAccounts } from './generator.js';
+import { createAccounts, makeGenLauncher } from './generator.js';
 import { runAccount } from '../workers/pool-worker.js';
 import { launchPersistent } from './antidetect.js';
 
@@ -244,16 +244,14 @@ export async function runDaemon(opts = {}) {
     const have = s.accounts.filter((a) => a.provider === 'claude' && a.email).length;
     say('ciclo ' + n + ': pool ' + have + '/' + tgt);
     if (have < tgt) {
-      let ctx = null;
+      const gen = makeGenLauncher({ root, headless, log: (m) => say('  ' + m) });
       try {
-        const launched = await launchPersistent(path.join(root, '.m-todo', 'profiles', 'gen'), { headless, log: (m) => say('  ' + m) });
-        ctx = launched.context;
-        const page = ctx.pages()[0] || await ctx.newPage();
-        await createAccounts(page, tgt, { log: (m) => say(String(m)) });
+        // gera em segundo plano; com proxies cada bucket/IP usa o proprio browser headless
+        await createAccounts(null, tgt, { log: (m) => say(String(m)), launchPage: gen.launch });
       } catch (e) {
         say('geracao falhou: ' + String((e && e.message) || e).slice(0, 160));
       } finally {
-        if (ctx) await ctx.close().catch(() => {});
+        await gen.closeAll().catch(() => {});
       }
       s = load();
       s.target = tgt;
