@@ -40,17 +40,11 @@ O fluxo `auto` gera contas ate o ALVO do pool e faz login de todas sem clique:
 node bin/m-todo.js auto --gen 20 --parallel 1
 ```
 
-- e-mail inboxzu -> magic link -> captcha -> onboarding -> `/api/organizations` 200 -> janela fecha sozinha
-- **hCaptcha invisivel** que passa sozinho: o fluxo segue sem parar
-- **hCaptcha com desafio**: configure um servico de resolucao (opcional, pago):
-  ```bash
-  node bin/m-todo.js captcha set --provider capsolver --key SUA_CHAVE
-  # providers: capsolver | 2captcha | anticaptcha
-  node bin/m-todo.js captcha status
-  ```
-  O token resolvido e injetado no widget (callback capturado via `hcaptcha.render` + textarea `h-captcha-response`).
-- sem chave configurada, o captcha cai na espera humana (o fluxo continua quando voce resolver na janela)
-- `node bin/m-todo.js doctor` mostra `captcha: { provider, api_key, automatico }`
+- e-mail inboxzu -> magic link -> onboarding (sem mudar nome: usa o nome padrao do Claude) -> `/api/organizations` 200 -> **plugin Caveman instalado e ativado** -> janela fecha sozinha
+- **sem captcha obrigatorio**: o Claude nao exige mais resolucao; o fluxo nao espera nem pede chave de captcha (o comando `captcha` fica so como legado opcional)
+- **Caveman por padrao em toda conta**: adiciona o marketplace `JuliusBrussee/caveman`, espera sincronizar, ativa o plugin e grava a regra `caveman-activate` nas preferencias da conta (todo chat ja responde em modo caveman). Desligue numa rodada com `--no-caveman`.
+- **ritmo anti-ban (rapido, mas com teto real)**: cada conta leva ~1 min, mas o `pace` limita a **15 acoes/hora por padrao** (maximo absoluto 20/h, nunca 100/h) com espacamento curto + jitter e janela curta de 8 acoes/10 min. Ajuste com `node bin/m-todo.js rate [H]` ou `--rate H`; para ver o status: `node bin/m-todo.js rate`.
+- `node bin/m-todo.js doctor` mostra `pace` e `captcha` (legado)
 
 ## Download do Camoucat (pula se ja tem, rapido se falta)
 
