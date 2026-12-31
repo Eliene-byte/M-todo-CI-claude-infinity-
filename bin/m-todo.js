@@ -3,7 +3,7 @@
 import { Pool } from '../src/core/pool.js';
 import { load, save, log } from '../src/core/state.js';
 import { providers } from '../src/core/router.js';
-import { runPool, runAccount } from '../src/workers/pool-worker.js';
+import { runPool, runAccount, waitForSharedClose } from '../src/workers/pool-worker.js';
 import { start } from '../src/ui/server.js';
 import { writeVault, readVault } from '../src/core/vault.js';
 import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealth.js';
@@ -35,13 +35,14 @@ function usage() {
   console.log('  login --id ID');
   console.log('  vault save --pass S | vault load --pass S   (salva pool + cookies das contas cifrados)');
   console.log('  cookies                                mostra quais contas tem cookie/sessao salva (entra sem e-mail)');
+  console.log('  (no navegador do app a conta e trocada por cookie: aba nao fecha e conversas ficam salvas na conta)');
   console.log('  captcha [status|set --provider X --key Y|clear]  opcional/legado - o Claude nao exige mais captcha');
   console.log('  camoucat [status|fetch [--force] [--conns N]]  browser do Camoucat: pula se ja baixado, senao baixa rapido (paralelo+espelho)');
   console.log('  daemon [status|start [--target N] [--interval MIN] [--headless]|install [--autostart] [--task]|uninstall|stop|log|run]  modo continuo em segundo plano (so inicia agora; --autostart p/ iniciar com o Windows)');
   console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, camoucat, pool');
   console.log('  serve [--port 4173]');
-  console.log('  gen N [--rate H]                       gera N contas novas (1-60) no pool');
-  console.log('  auto [--parallel 1] [--gen 5] [--rate H]  faz tudo: wizard se faltar, gera contas, abre visivel');
+  console.log('  gen N [--rate H] [--visible]           gera N contas novas (1-7000) em segundo plano no pool');
+  console.log('  auto [--parallel 1] [--gen N] [--rate H]  faz tudo: gera em segundo plano (ate 7000) e ativa no navegador que troca de conta sem fechar abas [--exit p/ fechar ao terminar]');
   console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 12, max 20)');
   console.log('  --rate H                                atalho: aplica o teto de contas/hora neste comando (nunca passa de 20/h)');
   console.log('  --no-caveman                            nao instala o plugin Caveman nesta rodada (padrao: instala em toda conta)');
@@ -92,7 +93,12 @@ async function main() {
       // --force ignora o intervalo entre TROCAS, mas nunca o teto anti-ban de contas/hora (paceWait)
       const r = await runPool(flag('provider') || 'claude', Number(flag('parallel') || 1), { keepOpenOnFail: false, caveman: !has('no-caveman') });
       if (!force) markSwitch();
-      const s = load(); log(s, 'rotate', r); save(s); out(r); break;
+      const s = load(); log(s, 'rotate', r); save(s); out(r);
+      if (!has('exit')) {
+        console.log('navegador das contas aberto: troque de conta nele sem fechar abas (feche a janela ou Ctrl+C para sair)');
+        await waitForSharedClose();
+      }
+      break;
     }
     case 'vault': {
       const sub = argv[1]; const pass = flag('pass');
@@ -137,8 +143,9 @@ async function main() {
     case 'resilience': { out({ circuitOpen: circuitOpen(), policy }); break; }
     case 'gen': {
       const rawN = argv[1] && !argv[1].startsWith('--') ? argv[1] : (flag('count') || 1);
-      const n = Math.max(1, Math.min(60, parseInt(rawN, 10) || 1));
-      const launched = await launchPersistent('.m-todo/profiles/gen', { headless: false, log: (m) => console.log('  ' + m) });
+      const n = Math.max(1, Math.min(7000, parseInt(rawN, 10) || 1));
+      // padrao: segundo plano (headless). Use --visible para ver a janela.
+      const launched = await launchPersistent('.m-todo/profiles/gen', { headless: !has('visible'), log: (m) => console.log('  ' + m) });
       const ctx = launched.context;
       const page = ctx.pages()[0] || await ctx.newPage();
       let ok = false;
@@ -164,14 +171,15 @@ async function main() {
       }
       // gera contas dinamicamente ate o ALVO do pool (--gen N ou state.target do wizard/setup)
       const genArg = flag('gen');
-      const want = Math.max(1, Math.min(60, parseInt(genArg || s.target || s.total || '20', 10) || 20));
+      const want = Math.max(1, Math.min(7000, parseInt(genArg || s.target || s.total || '20', 10) || 20));
       const have = (s.accounts || []).filter(a => a.provider === 'claude' && a.email).length;
       if (have < want) {
         out({ step: 'gen', target: want, have, faltam: want - have, reason: 'enchendo o pool ate o alvo escolhido' });
         s.target = want; save(s);
         let ctx = null;
         try {
-          const launched = await launchPersistent('.m-todo/profiles/gen', { headless: false, log: (m) => console.log('  ' + m) });
+          // geracao roda em segundo plano (headless) para nao atrapalhar o uso do app; --visible mostra a janela
+          const launched = await launchPersistent('.m-todo/profiles/gen', { headless: !has('visible'), log: (m) => console.log('  ' + m) });
           ctx = launched.context;
           const page = ctx.pages()[0] || await ctx.newPage();
           await createAccounts(page, want, { log: (m) => console.log(m), pace: !has('no-pace') });
@@ -188,11 +196,17 @@ async function main() {
       }
       let r = [];
       try {
-        r = await runPool('claude', Number(flag('parallel') || 1), { keepOpenOnFail: false, caveman: !has('no-caveman') });
+        // navegador unico visivel: troca de conta por cookie dentro dele, sem fechar aba
+        r = await runPool('claude', Number(flag('parallel') || 1), { keepOpenOnFail: true, caveman: !has('no-caveman') });
       } catch (e) {
         console.error('auto: rotacao falhou: ' + String((e && e.message) || e));
       }
-      log(s, 'rotate', r); save(s); out(r);
+      // recarrega o estado do disco (runPool gravou org/cookies/nome) antes de registrar o evento
+      s = load(); log(s, 'rotate', r); save(s); out(r);
+      if (!has('exit')) {
+        console.log('navegador das contas aberto: a troca de conta acontece nele sem fechar abas (feche a janela ou Ctrl+C para sair)');
+        await waitForSharedClose();
+      }
       break;
     }
     case 'doctor': {
