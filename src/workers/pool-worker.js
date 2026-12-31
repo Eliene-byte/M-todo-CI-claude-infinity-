@@ -247,7 +247,7 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
  * se o limite acabar no meio, marca a conta, troca para a proxima e REPETE a tarefa (sem parar).
  * @param {Function} fn async (page, account) => any  (lanca/retorna {limit:true} quando estourar limite)
  */
-export async function runTaskWithFailover(fn, { provider = 'claude', log = (m) => step('task', String(m).trim()), maxTries = 20 } = {}) {
+export async function runTaskWithFailover(fn, { provider = 'claude', log = (m) => step('task', String(m).trim()), maxTries = 20, prompt = null, resume = true } = {}) {
   const { withLimitFailover } = await import('../core/failover.js');
   // reaproveita o navegador do app se ja estiver aberto (economia de RAM em notebook fraco)
   let launched = sharedBrowser;
@@ -257,7 +257,7 @@ export async function runTaskWithFailover(fn, { provider = 'claude', log = (m) =
   }
   const ctx = launched.context;
   const page = ctx.pages()[0] || await ctx.newPage();
-  const res = await withLimitFailover(page, ctx, fn, { provider, log, maxTries });
+  const res = await withLimitFailover(page, ctx, fn, { provider, log, maxTries, prompt, resume });
   return { ...res, ctx, page };
 }
 
