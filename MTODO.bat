@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-title M-todo · claude-infinity
+title M-todo - claude-infinity
 color 0E
 set "APP_DIR=%LOCALAPPDATA%\MTodo"
 set "SRC="
@@ -10,7 +10,7 @@ if exist "%APP_DIR%" (
 if exist "%SRC%\bin\m-todo.js" goto :RUN
 echo.
 echo   ====================================
-echo      M-TODO · claude-infinity
+echo      M-TODO - claude-infinity
 echo      instalando...
 echo   ====================================
 echo.
@@ -23,16 +23,23 @@ for /d %%D in ("%APP_DIR%\M-todo-CI-claude-infinity-*") do set "SRC=%%D"
 if not exist "%SRC%\bin\m-todo.js" ( echo      extracao falhou. & pause & exit /b 1 )
 echo [2/3] Dependencias + browser...
 pushd "%SRC%"
-call npm install --no-audit --no-fund >nul 2>nul
-call npx playwright install chromium >nul 2>nul
-call node bin\m-todo.js camoucat fetch --conns 16 >nul 2>nul
+call npm install --no-audit --no-fund >> "%TEMP%\mtodo-setup.log" 2>&1
+call npx playwright install chromium >> "%TEMP%\mtodo-setup.log" 2>&1
+call node bin\m-todo.js camoucat fetch --conns 16
 popd
 :RUN
-echo [3/3] Gerando contas e abrindo (visivel)...
+where node >nul 2>nul
+if errorlevel 1 (
+  echo   Node.js nao encontrado. Rode o MTODO-SETUP.bat para instalar.
+  pause
+  exit /b 1
+)
+echo [3/3] Camoucat + gerando contas e abrindo (visivel)...
 node bin\m-todo.js camoucat status
 cd /d "%SRC%"
 node bin\m-todo.js auto --parallel 1
 echo.
-echo   fim.
+if errorlevel 1 ( echo   o app terminou com erro - veja a mensagem acima. ) else ( echo   fim. )
+echo.
 pause
 exit /b
