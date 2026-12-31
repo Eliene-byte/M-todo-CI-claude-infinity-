@@ -30,6 +30,8 @@ export function listProxies() {
   } catch { return []; }
 }
 
+export function proxyCount() { return listProxies().length; }
+
 export function addProxies(lines) {
   const cur = listProxies();
   const seen = new Set(cur.map(p => p.raw));
