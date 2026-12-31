@@ -32,12 +32,18 @@ async function chromiumLaunch(profileDir, opts = {}) {
     try { chromium = (await import('playwright-core')).chromium; } catch { chromium = null; }
   }
   if (!chromium) throw new Error('playwright ausente: rode npm install (ou npx playwright install chromium)');
+  const proxyOpt = opts.proxy ? {
+    server: opts.proxy.server,
+    ...(opts.proxy.username ? { username: opts.proxy.username } : {}),
+    ...(opts.proxy.password ? { password: opts.proxy.password } : {}),
+  } : undefined;
   const context = await chromium.launchPersistentContext(profileDir, {
     headless: opts.headless === true,
     viewport: { width: 1280, height: 800 },
     locale: 'pt-BR',
     userAgent: CHROME_UA,
-    args: ['--start-maximized', '--disable-blink-features=AutomationControlled'],
+    ...(proxyOpt ? { proxy: proxyOpt } : {}),
+    args: ['--start-maximized', '--disable-blink-features=AutomationControlled', ...(proxyOpt ? ['--webrtc-ip-handling-policy=disable_non_proxied_udp'] : [])],
   });
   return { context, type: 'chromium' };
 }
