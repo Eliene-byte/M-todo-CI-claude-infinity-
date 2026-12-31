@@ -38,7 +38,7 @@ export function start(port = 4173) {
 
     if (url === '/api/state') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ version: s.version, accounts: s.accounts, cursor: s.cursor, conversation: s.conversation, events: s.events.slice(-50), providers: providers(), owner: s.owner || null }));
+      return res.end(JSON.stringify({ version: s.version, accounts: s.accounts || [], cursor: s.cursor || 0, conversation: s.conversation || null, events: (s.events || []).slice(-50), providers: providers(), owner: s.owner || null, target: s.target || null }));
     }
 
     if (url === '/api/warp') {
@@ -58,7 +58,7 @@ export function start(port = 4173) {
 
     if (url === '/api/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
-      const t = setInterval(() => { const st = load(); res.write('data: ' + JSON.stringify({ t: Date.now(), events: st.events.slice(-10) }) + '\n\n'); }, 2000);
+      const t = setInterval(() => { const st = load(); res.write('data: ' + JSON.stringify({ t: Date.now(), events: (st.events || []).slice(-10) }) + '\n\n'); }, 2000);
       req.on('close', () => clearInterval(t));
       return;
     }
