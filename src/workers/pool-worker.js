@@ -54,6 +54,7 @@ export async function detectGateway(page) {
 let sharedBrowser = null;
 
 export function getSharedBrowser() { return sharedBrowser; }
+export function setSharedBrowser(b) { sharedBrowser = b; return sharedBrowser; }
 
 // espera a janela compartilhada fechar (mantem o processo vivo para o navegador continuar aberto)
 export function waitForSharedClose() {
@@ -248,10 +249,14 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
  */
 export async function runTaskWithFailover(fn, { provider = 'claude', log = (m) => step('task', String(m).trim()), maxTries = 20 } = {}) {
   const { withLimitFailover } = await import('../core/failover.js');
-  const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: false, log: () => {} });
+  // reaproveita o navegador do app se ja estiver aberto (economia de RAM em notebook fraco)
+  let launched = sharedBrowser;
+  if (!launched || !launched.context || launched.context.pages().length === 0) {
+    launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: false, log: () => {} });
+    sharedBrowser = launched;
+  }
   const ctx = launched.context;
   const page = ctx.pages()[0] || await ctx.newPage();
-  sharedBrowser = launched;
   const res = await withLimitFailover(page, ctx, fn, { provider, log, maxTries });
   return { ...res, ctx, page };
 }
