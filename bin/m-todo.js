@@ -3,7 +3,7 @@
 import { Pool } from '../src/core/pool.js';
 import { load, save, log } from '../src/core/state.js';
 import { providers } from '../src/core/router.js';
-import { runPool, runAccount, waitForSharedClose } from '../src/workers/pool-worker.js';
+import { runPool, runAccount, waitForSharedClose, getSharedBrowser, setSharedBrowser } from '../src/workers/pool-worker.js';
 import { start } from '../src/ui/server.js';
 import { writeVault, readVault } from '../src/core/vault.js';
 import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealth.js';
@@ -343,8 +343,17 @@ async function main() {
       break;
     }
     case 'login': {
-      const acc = new Pool().get(flag('id')); if (!acc) throw new Error('conta nao encontrada');
-      const r = await runAccount(acc); out(r); break;
+      const pool = new Pool();
+      const acc = pool.get(flag('id')); if (!acc) throw new Error('conta nao encontrada');
+      const r = await runAccount(acc, { keepOpen: true, pace: !has('no-pace') });
+      // atualiza o pool (org/ativo/nome) para a conta ficar registrada como ativada
+      if (r && r.ok) { if (r.name) pool.setName(acc.id, r.name); pool.markOk(acc.id); pool.markActive(acc.id, r.org || null); }
+      out(r);
+      if (!has('exit')) {
+        console.log('janela aberta: feche a janela ou Ctrl+C para sair');
+        await waitForSharedClose();
+      }
+      break;
     }
     case 'rotate': {
       const force = has('force');
@@ -408,17 +417,26 @@ async function main() {
     case 'resilience': { out({ circuitOpen: circuitOpen(), policy }); break; }
     case 'gen': {
       const rawN = argv[1] && !argv[1].startsWith('--') ? argv[1] : (flag('count') || 1);
-      const n = Math.max(1, Math.min(7000, parseInt(rawN, 10) || 1));
-      // padrao: janela VISIVEL (criacao em tempo real). --headless = segundo plano, sem janela.
-      // com proxies: um browser por IP (bucket) para o teto ser por IP mesmo.
-      const gen = makeGenLauncher({ headless: has('headless'), log: (m) => console.log('  ' + m) });
+      const n = Math.max(1, Math.min(7000, parseInt(rawN, 10) || 7000));
+      // UM navegador visivel: reaproveita o do app se existir; a janela NAO fecha ao terminar (a nao ser --exit)
+      let cur = getSharedBrowser();
+      if (!cur || !cur.context || cur.context.pages().length === 0) {
+        cur = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: has('headless'), log: (m) => console.log('  ' + m) });
+        setSharedBrowser(cur);
+      }
+      const gctx = cur.context;
+      const gpage = gctx.pages()[0] || await gctx.newPage();
       try {
         // onda nova: cria exatamente N contas NOVAS; contas antigas do pool nao entram na conta
-        const res = await createAccounts(null, n, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch, newWave: true });
+        const res = await createAccounts(null, n, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: async () => ({ page: gpage, ctx: gctx, bucket: 0 }), newWave: true });
         out(res);
       } catch (e) {
         console.error('gen falhou: ' + String(e.message || e));
-      } finally { await gen.closeAll().catch(() => {}); }
+      }
+      if (!has('exit')) {
+        console.log('janela aberta: feche a janela ou Ctrl+C para sair (use --exit p/ fechar sozinha)');
+        await new Promise((res) => { try { gctx.once('close', res); } catch { res(); } setTimeout(res, 24 * 3600 * 1000).unref?.(); });
+      }
       break;
     }
     case 'auto': {
@@ -438,17 +456,23 @@ async function main() {
       const reuse = has('reuse');
       const have = (s.accounts || []).filter(a => a.provider === 'claude' && a.email).length;
       let waveId = null;
+      // UM navegador so para TUDO (geracao + ativacao): nunca abre/fecha janela do nada
+      let app = getSharedBrowser();
+      if (!app || !app.context || app.context.pages().length === 0) {
+        app = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: has('headless'), log: (m) => console.log('  ' + m) });
+        setSharedBrowser(app);
+      }
+      const appCtx = app.context;
+      const appPage = appCtx.pages()[0] || await appCtx.newPage();
+      const appLaunch = async () => ({ page: appPage, ctx: appCtx, bucket: 0 });
       if (reuse) {
         if (have < want) {
           out({ step: 'gen', target: want, have, faltam: want - have, reason: '(--reuse) enchendo o pool ate o alvo escolhido' });
           s.target = want; save(s);
-          const gen = makeGenLauncher({ headless: has('headless'), log: (m) => console.log('  ' + m) });
           try {
-            await createAccounts(null, want, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch });
+            await createAccounts(null, want, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: appLaunch });
           } catch (e) {
             console.error('auto: geracao falhou: ' + String((e && e.message) || e));
-          } finally {
-            await gen.closeAll().catch(() => {});
           }
           s = load(); s.target = want; save(s);
         } else {
@@ -457,24 +481,21 @@ async function main() {
       } else {
         out({ step: 'gen', target: want, reason: 'criando ' + want + ' conta(s) NOVA(S) numa onda nova — contas antigas nao contam' });
         s.target = want; save(s);
-        const gen = makeGenLauncher({ headless: has('headless'), log: (m) => console.log('  ' + m) });
         try {
-          // geracao com janela visivel (tempo real) por padrao; --headless = segundo plano; um browser por IP quando ha proxies
-          await createAccounts(null, want, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch, newWave: true });
+          // geracao na MESMA janela do app (visivel em tempo real; --headless = sem janela)
+          await createAccounts(null, want, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: appLaunch, newWave: true });
         } catch (e) {
           console.error('auto: geracao falhou: ' + String((e && e.message) || e));
-        } finally {
-          await gen.closeAll().catch(() => {});
         }
         s = load(); s.target = want; save(s);
         waveId = (s.wave && s.wave.id) || null;
       }
       let r = [];
       try {
-        // navegador unico visivel: troca de conta por cookie dentro dele, sem fechar aba
+        // mesma janela unica: troca de conta por cookie dentro dela, sem fechar aba
         // modo lite: paralelo forcado para 1 (menos CPU/RAM) e pacing intacto
         const par = lite.isLite() ? 1 : Number(flag('parallel') || 1);
-        r = await runPool('claude', par, { keepOpenOnFail: true, caveman: !has('no-caveman'), ...(waveId ? { waveId } : {}) });
+        r = await runPool('claude', par, { keepOpenOnFail: true, caveman: !has('no-caveman'), ...(waveId ? { waveId } : {}), sharedCtx: appCtx, sharedPage: appPage });
       } catch (e) {
         console.error('auto: rotacao falhou: ' + String((e && e.message) || e));
       }
