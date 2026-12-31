@@ -9,7 +9,7 @@ import { launchPersistent } from '../core/antidetect.js';
 import { resolve as resolveCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 import { paceWait } from '../core/pace.js';
-import { listProxies, proxyForBucket, proxyIndexOf } from '../core/proxies.js';
+import { listProxies, proxyForBucket, proxyIndexOf, recordProxyBan, recordProxyOk } from '../core/proxies.js';
 import { restoreCookies, saveCookiesFromContext, hasCookies, switchAccount } from '../core/cookies.js';
 
 const require = createRequire(import.meta.url);
@@ -20,6 +20,7 @@ function profileDir(provider, id) {
   return path.join(base, (provider + '_' + id).replace(/[^a-z0-9_.-]/gi, '_'));
 }
 
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const C = { clay: '\x1b[38;5;173m', dim: '\x1b[38;5;244m', off: '\x1b[0m', bold: '\x1b[1m' };
 function step(tag, msg) { console.log(C.clay + '  │ ' + C.off + C.bold + tag + C.off + '  ' + msg); }
 function warn(msg) { console.log(C.clay + '  ! ' + C.off + msg); }
@@ -140,6 +141,20 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     // NAO espera captcha aqui: a pagina ainda esta em branco (sem captcha).
     // O captcha e tratado dentro do login, depois do clique em "Continuar com e-mail".
 
+    // AQUECIMENTO (conta nova/recem-gerada): primeiro login so' um passeio pelo claude.ai
+    // (home + /new), com pausa curta, para virar cookie de sessao antes do login pesado por e-mail.
+    const warmup = account.fresh === true;
+    if (warmup) {
+      step('3/5', 'aquecimento: conta nova — passeio curto no claude.ai antes do login');
+      try {
+        await page.goto('https://claude.ai/', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        await sleep(1800 + Math.floor(Math.random() * 2200));
+        await page.goto('https://claude.ai/new', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        await sleep(1500 + Math.floor(Math.random() * 2000));
+        step('3/5', 'aquecimento concluido');
+      } catch (e) { step('3/5', 'aquecimento parcial: ' + String((e && e.message) || e).slice(0, 80)); }
+    }
+
     // ritmo anti-ban: espacamento + teto por hora POR IP antes de cada login/ativacao
     if (pace) await paceWait('login', { log: (m) => step('3/5', String(m).trim()), bucket });
 
@@ -154,11 +169,23 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     });
     let ckSaved = null;
     if (r.ok) ckSaved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: r.org }).catch(() => null);
+    // saude do proxy: sucesso renova confianca; bloqueio/recusa do Claude marca o IP como queimado (cooldown)
+    if (proxies.length && !usingShared) {
+      if (r.ok) recordProxyOk(bucket);
+      else if (/recusado|403|bloquei|cloudflare|challenge|acesso negado|forbidden|expirado/i.test(String(r.error || ''))) {
+        const ban = recordProxyBan(bucket, r.error);
+        if (ban) warn('proxy ip#' + bucket + ' marcado como queimado (' + ban.banned + 'x) — geladeira por ' + ban.coolHours + 'h');
+      }
+    }
     step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' + (r.name ? ' · nome ' + r.name : '') + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : '') + (ckSaved && ckSaved.ok ? ' · cookie salvo (' + ckSaved.count + ')' : '') : 'nao ativou');
     if (mayClose && (r.ok && !keepOpen || !keepOpenOnFail)) await ctx.close().catch(() => {});
-    return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null, cookies: ckSaved };
+    return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null, cookies: ckSaved, warmed: warmup };
   } catch (e) {
     warn('falhou: ' + String(e.message || e).slice(0, 120));
+    if (proxies.length && !usingShared && /recusado|403|bloquei|cloudflare|challenge|acesso negado|forbidden/i.test(String(e.message || e))) {
+      const ban = recordProxyBan(bucket, String(e.message || e));
+      if (ban) warn('proxy ip#' + bucket + ' marcado como queimado (' + ban.banned + 'x) — geladeira por ' + ban.coolHours + 'h');
+    }
     if (usingShared || keepOpen || keepOpenOnFail) {
       warn('a janela continua aberta para voce ver/continuar (nao fecha sozinha)');
       return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e), windowKept: true };
@@ -199,6 +226,7 @@ export async function runPool(provider, parallel = 1, opts = {}) {
       results.push(r);
       if (r && r.ok) {
         if (r.name) pool.setName(acc.id, r.name);
+        if (acc.fresh) pool.markWarmed(acc.id);
         pool.markActive(acc.id, r.org || null);
       } else pool.markFailed(acc.id);
     }
