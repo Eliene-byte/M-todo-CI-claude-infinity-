@@ -304,7 +304,8 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
       };
       const body = document.body?.innerText || '';
       const path = location.pathname;
-      if (path.startsWith('/chat')) return { done: true, action: 'chat' };
+      // /chat e tambem /new (o Claude as vezes cai na tela "Nova conversa") = onboarding concluido
+      if (path.startsWith('/chat') || path === '/new' || path.startsWith('/new/')) return { done: true, action: 'chat' };
       // magic-link: confirmacao "Continuar como <email>"
       let b = clickRe(/^continuar como\b|^continue as\b|^entrar como\b|^log in as\b/i);
       if (!b && emailArg) b = clickRe(new RegExp('^' + String(emailArg).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i'));
@@ -392,7 +393,7 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
     }
     await sleepFn(st.action ? 200 : 250);
   }
-  return await page.evaluate(() => location.pathname.startsWith('/chat')).catch(() => false);
+  return await page.evaluate(() => { const p = location.pathname; return p.startsWith('/chat') || p === '/new' || p.startsWith('/new/'); }).catch(() => false);
 }
 
 // pede reenvio do e-mail na tela "Confira seu e-mail" e espera chegar um e-mail mais novo que o atual
