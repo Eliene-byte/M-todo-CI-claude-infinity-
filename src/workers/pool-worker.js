@@ -68,10 +68,10 @@ export function waitForSharedClose() {
   });
 }
 
-// no navegador compartilhado: fecha abas extras (ex.: aba do magic link) e deixa a aba unica no /chat
+// no navegador compartilhado: NAO fecha abas do usuario (a pessoa pode estar usando a aba dela).
+// So garante que a aba de trabalho (page) esta em /chat quando ela e' a unica/desta conta.
 async function tidyShared(ctx, page) {
   try {
-    for (const p of ctx.pages()) { if (p !== page && !p.isClosed()) await p.close().catch(() => {}); }
     const u = page.url() || '';
     if (u && !/\/chat(\/|$|\?)/.test(u) && !/\/new(\/|$|\?)/.test(u)) {
       await page.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
@@ -239,6 +239,21 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e) };
   }
   // NOTA: sem finally { ctx.close() } — a janela nao fecha do nada.
+}
+
+/**
+ * Executa uma TAREFA no navegador do app com contingencia automatica:
+ * se o limite acabar no meio, marca a conta, troca para a proxima e REPETE a tarefa (sem parar).
+ * @param {Function} fn async (page, account) => any  (lanca/retorna {limit:true} quando estourar limite)
+ */
+export async function runTaskWithFailover(fn, { provider = 'claude', log = (m) => step('task', String(m).trim()), maxTries = 20 } = {}) {
+  const { withLimitFailover } = await import('../core/failover.js');
+  const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: false, log: () => {} });
+  const ctx = launched.context;
+  const page = ctx.pages()[0] || await ctx.newPage();
+  sharedBrowser = launched;
+  const res = await withLimitFailover(page, ctx, fn, { provider, log, maxTries });
+  return { ...res, ctx, page };
 }
 
 export async function runPool(provider, parallel = 1, opts = {}) {
