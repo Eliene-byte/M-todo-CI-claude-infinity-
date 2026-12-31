@@ -6,7 +6,6 @@ import path from 'node:path';
 import { Pool } from '../src/core/pool.js';
 import { load, save } from '../src/core/state.js';
 import { writeVault, hasVault } from '../src/core/vault.js';
-import { saveConfig as saveCaptchaConfig, config as captchaConfig } from '../src/core/solver.js';
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 let rlClosed = false;
@@ -55,15 +54,6 @@ async function main() {
     if (!/^[0-9]+$/.test(nStr)) { console.log(C.dim + '  ! digite so numeros (1 a 60)' + C.off); continue; }
     total = Math.max(1, Math.min(60, parseInt(nStr, 10)));
     break;
-  }
-  console.log(C.dim + '  Captcha automatico (opcional): capsolver / 2captcha / anticaptcha — deixe vazio para resolver manualmente' + C.off);
-  const capProv = (await ask(C.ink + '  Servico de captcha [enter = manual]: ' + C.off)).toLowerCase();
-  if (capProv && /capsolver|2captcha|anticaptcha|cap|2c|anti/.test(capProv)) {
-    const capKey = await ask(C.ink + '  Chave do servico: ' + C.off);
-    if (capKey) {
-      try { saveCaptchaConfig({ provider: capProv, apiKey: capKey }); console.log(C.dim + '  ✓ captcha automatico salvo (' + captchaConfig().provider + ')' + C.off); }
-      catch (e) { console.log(C.dim + '  ! chave nao salva: ' + String(e.message || e) + C.off); }
-    }
   }
   const pass = await ask(C.ink + '  Senha do cofre (salva tudo cifrado): ' + C.off);
   if (!pass) { console.log(C.dim + '  cancelado (senha vazia)' + C.off); rl.close(); process.exitCode = 2; return; }
