@@ -2,7 +2,7 @@ import { load, save } from './state.js';
 export class Pool {
   constructor() { this.state = load(); }
   get accounts() { return this.state.accounts; }
-  add({ provider, email, magicLink, apiKey, profile, authJson }) {
+  add({ provider, email, magicLink, code, apiKey, profile, authJson }) {
     if (provider === 'claude') {
       if (!email) throw new Error('conta claude precisa de email');
       const dupe = this.state.accounts.some(a => a.provider === 'claude' && a.email && a.email === email);
@@ -12,6 +12,7 @@ export class Pool {
       if (slot) {
         slot.email = email;
         slot.magicLink = magicLink || null;
+        slot.code = code || null;
         slot.active = false;
         slot.org = null;
         slot.failedAt = null;
@@ -23,7 +24,7 @@ export class Pool {
     const id = provider + ':' + (email || profile || Math.random().toString(36).slice(2, 8));
     if (this.state.accounts.some(a => a.id === id)) throw new Error('conta duplicada: ' + id);
     const acc = { id, provider, email: email || null, active: false, org: null, createdAt: new Date().toISOString() };
-    if (provider === 'claude') acc.magicLink = magicLink || null;
+    if (provider === 'claude') { acc.magicLink = magicLink || null; acc.code = code || null; }
     if (provider === 'codex') { acc.apiKey = apiKey || null; acc.profile = profile || null; if (authJson) acc.authJson = authJson; }
     this.state.accounts.push(acc); save(this.state); return acc;
   }
