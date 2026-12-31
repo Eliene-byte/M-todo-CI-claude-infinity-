@@ -7,6 +7,8 @@ import { gotoClaude, submitEmailAndWait } from '../connectors/claude.js';
 import { newestMessage } from './inbox.js';
 import { paceWait } from './pace.js';
 import * as progress from './progress.js';
+import { isLite as liteIsLite } from './lite.js';
+const requireLite = () => ({ mode: () => (liteIsLite() ? 'lite' : 'normal') });
 import { listProxies, coolingBuckets, freeBuckets } from './proxies.js';
 import { launchPersistent } from './antidetect.js';
 import { pickDomain, extraDomains } from './domains.js';
@@ -14,17 +16,20 @@ import { pickDomain, extraDomains } from './domains.js';
 // criar um contexto headless por bucket/IP (proxy) para a geracao — reaproveita o mesmo browser por IP
 export function makeGenLauncher({ root = process.cwd(), headless = true, log = () => {} } = {}) {
   const proxies = listProxies();
-  // perfis de geracao recentes (mtime <= 24h) => conta nova = modo AQUECIMENTO no primeiro login
+  // modo lite (notebook fraco): UM browser/contexto so (mesmo com proxies) — economiza centenas de MB
+  let lite = false; try { lite = (requireLite().mode() === 'lite'); } catch {}
+  const single = lite || proxies.length === 0;
   const ctxs = new Map();
   const launch = async (bucket) => {
     const b = Number.isInteger(bucket) && bucket >= 0 && bucket < proxies.length ? bucket : 0;
-    if (ctxs.has(b)) return ctxs.get(b);
-    const dir = path.join(root, '.m-todo', 'profiles', proxies.length ? 'gen-p' + b : 'gen');
-    const launched = await launchPersistent(dir, { headless, proxy: proxies[b] || null, log });
+    const key = single ? 0 : b;
+    if (ctxs.has(key)) return ctxs.get(key);
+    const dir = path.join(root, '.m-todo', 'profiles', single ? 'gen' : 'gen-p' + key);
+    const launched = await launchPersistent(dir, { headless, proxy: single ? (proxies[0] || null) : proxies[key], log });
     const ctx = launched.context;
     const page = ctx.pages()[0] || await ctx.newPage();
     const item = { ctx, page, bucket: b };
-    ctxs.set(b, item);
+    ctxs.set(key, item);
     return item;
   };
   const closeAll = async () => {
@@ -131,7 +136,11 @@ export async function createAccounts(page, target, { addToPool = true, log = con
   // helper de 1 conta (dispara -> captura link/codigo -> grava no pool)
   async function genOne(slot, tag, isBurst = false) {
     let pg = page;
-    if (launchPage) pg = (await launchPage(slot.bucket)).page;
+    if (launchPage) {
+      // modo lite: UM browser so (gen). O launcher (makeGenLauncher) ja devolve o mesmo contexto
+      // para todos os buckets, entao nao abre browser por IP.
+      pg = (await launchPage(slot.bucket)).page;
+    }
     let email = await newEmail();
     let magic = null;
     let lastErr = null;
@@ -175,8 +184,10 @@ export async function createAccounts(page, target, { addToPool = true, log = con
 
   // ---- RAJADA INICIAL (so com proxies): dispara 1 vaga por IP livre em paralelo (ex.: 6 proxies = 6 contas
   //      aprovadas em ~15-20s). Cada IP continua <= 15/h; o pace distribui o resto no ritmo normal.
+  //      Em modo lite (notebook fraco) a rajada fica sequencial: 1 browser so, menos CPU.
   const burst = [];
-  if (pace && launchPage) {
+  const liteNow = (() => { try { return liteIsLite(); } catch { return false; } })();
+  if (pace && launchPage && !liteNow) {
     const free = freeBuckets().slice(0, Math.max(0, want - count()));
     if (free.length) {
       log('  ⚡ rajada inicial: ' + free.length + ' IP(s) livre(s) disparando em paralelo');
