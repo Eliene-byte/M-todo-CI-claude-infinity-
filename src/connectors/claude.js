@@ -116,7 +116,8 @@ export async function otpKind(page) {
 async function openCodeStep(page) {
   const clicked = await page.evaluate(() => {
     const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-    const direct = document.querySelector('[data-action="enter-code"] button, [data-testid="enter-code"] button, [data-action="enter-code"], [data-testid="enter-code"]');
+    const direct = document.querySelector('[data-action="enter-code"] button, [data-testid="enter-code"] button')
+      || document.querySelector('[data-action="enter-code"], [data-testid="enter-code"]');
     if (direct && vis(direct)) { direct.click(); return true; }
     const b = [...document.querySelectorAll('button,a,[role=button]')].find(x => vis(x) && !x.disabled && /informe o c[o\u00f3]digo|enter (the )?code|use (a )?code|usar c[o\u00f3]digo|digite o c[o\u00f3]digo/i.test((x.textContent || '').trim()));
     if (b) { b.click(); return true; }
@@ -250,7 +251,8 @@ async function handleLinkTab(lp, email, onStep, sleepFn = sleep) {
     if (st.sentStep) {
       await lp.evaluate(() => {
         const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-        const direct = document.querySelector('[data-action="enter-code"] button, [data-testid="enter-code"] button, [data-action="enter-code"]');
+        const direct = document.querySelector('[data-action="enter-code"] button, [data-testid="enter-code"] button')
+          || document.querySelector('[data-action="enter-code"], [data-testid="enter-code"]');
         if (direct && vis(direct)) direct.click();
       }).catch(() => {});
       await sleepFn(800);
@@ -373,7 +375,8 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
 async function resendAndWait(page, email, prevId, inboxUrl, onStep, sleepFn) {
   const clicked = await page.evaluate(() => {
     const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-    const b = document.querySelector('[data-action="resend"] button, [data-testid="login-resend"] button, [data-action="resend"], [data-testid="login-resend"]');
+    const b = document.querySelector('[data-action="resend"] button, [data-testid="login-resend"] button')
+      || document.querySelector('[data-action="resend"], [data-testid="login-resend"]');
     if (b && vis(b) && !b.disabled) { b.click(); return true; }
     return false;
   }).catch(() => false);
@@ -402,8 +405,8 @@ export async function completeLogin(page, email, mail, opts = {}) {
   let lastReason = '';
 
   for (let round = 0; round < 2 && !finalPage; round++) {
-    // A) o e-mail trouxe codigo? cola direto na tela de login
-    if (current.code && await otpKind(page)) {
+    // A) o e-mail trouxe codigo? abre o passo do codigo (se preciso) e cola na tela de login
+    if (current.code) {
       const entered = await enterCode(page, current.code, onStep);
       if (entered) {
         onStep('codigo enviado — aguardando o Claude verificar');
@@ -438,19 +441,19 @@ export async function completeLogin(page, email, mail, opts = {}) {
             if (!ok) lastReason = 'codigo no link recusado: ' + (res.err || 'sem resposta');
           }
           if (!ok && c) {
-            // cola o codigo na aba original do /login
-            let target = page;
-            if (!(await loginState(page)) || !(await otpKind(page))) {
-              // a aba original pode ter sido fechada/redirecionada; usa a propria aba do link
-              target = lp;
+            // cola o codigo na aba original do /login (ela abre o passo do codigo sozinha)
+            const targets = [page];
+            if (lp && lp !== page && !lp.isClosed()) targets.push(lp);
+            for (const target of targets) {
+              if (await enterCode(target, c, onStep)) {
+                const res = await waitCodeResult(target, 30000, sleepFn);
+                ok = res.ok;
+                if (ok) { finalPage = target; break; }
+                lastReason = 'codigo recusado: ' + (res.err || 'sem resposta');
+                onStep('codigo recusado' + (res.err ? ' (' + res.err + ')' : ''));
+              }
             }
-            if (await otpKind(target)) {
-              await enterCode(target, c, onStep);
-              const res = await waitCodeResult(target, 30000, sleepFn);
-              ok = res.ok;
-              if (!ok) lastReason = 'codigo recusado: ' + (res.err || 'sem resposta');
-            }
-            if (ok) { finalPage = target; break; }
+            if (ok) break;
           }
           if (lp && lp !== page && !lp.isClosed()) await lp.close().catch(() => {});
         } else if (r.invalid) {
@@ -469,9 +472,8 @@ export async function completeLogin(page, email, mail, opts = {}) {
       }
     }
 
-    // C) fallback: abre o passo de codigo na tela de login e tenta o codigo do e-mail
-    if (!finalPage && current.code && await otpKind(page)) {
-      await enterCode(page, current.code, onStep);
+    // C) fallback: tenta o codigo do e-mail na tela de login (abre o passo do codigo se preciso)
+    if (!finalPage && current.code && await enterCode(page, current.code, onStep)) {
       const res = await waitCodeResult(page, 30000, sleepFn);
       if (res.ok) { finalPage = page; break; }
       lastReason = 'codigo recusado: ' + (res.err || 'sem resposta');
@@ -488,8 +490,7 @@ export async function completeLogin(page, email, mail, opts = {}) {
   if (!finalPage) {
     if (lastReason === 'link recusado/expirado' || /expirado|recusado/i.test(lastReason)) {
       // ultima chance: se ha codigo no e-mail atual, tenta colar
-      if (current.code && await otpKind(page)) {
-        await enterCode(page, current.code, onStep);
+      if (current.code && await enterCode(page, current.code, onStep)) {
         const res = await waitCodeResult(page, 25000, sleepFn);
         if (res.ok) finalPage = page;
       }
