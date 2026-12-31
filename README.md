@@ -31,6 +31,22 @@ node bin/m-todo.js vault load --pass "sua-senha"   # confere/decifra
 - Algoritmo: **AES-256-GCM** (autenticado) + **scrypt** (N=16384, r=8, p=1)
 - Arquivo com permissao 0600
 - Passphrase nunca e gravada em disco
+- O `vault save` leva junto os **cookies/sessao** de cada conta (cifrados); o `vault load` restaura os cookies que faltarem
+
+## Cookies por conta (entra mesmo sem e-mail)
+
+Cada login/ativacao bem-sucedido salva os cookies do `claude.ai` (sessionKey etc.) em
+`.m-todo/cookies/<id>.json` (0600). Antes de qualquer login, o M-todo re-injeta esses cookies
+no browser e tenta `/chat` + `/api/organizations`: se a sessao ainda valer, a conta entra
+**sem depender do e-mail** (mesmo que o inbox pare ou o magic link expire). Se o cookie
+expirar, ele renova pelo e-mail normalmente e grava de novo.
+
+```bash
+node bin/m-todo.js cookies                 # lista contas e cookies salvos
+node bin/m-todo.js vault save --pass S     # cofre cifrado inclui os cookies
+```
+
+- **gateway/interceptacao** na rede (WARP/proxy) nao bloqueia mais o fluxo automatico: so avisa e segue.
 
 ## Criacao 100% automatica
 
