@@ -5,13 +5,43 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const FILE = () => path.join(process.cwd(), '.m-todo', 'proxies.txt');
+const MODE_FILE = () => path.join(process.cwd(), '.m-todo', 'proxy-mode.json');
+
+// ---- modo ROTATIVO ("proxy infinito"): um gateway que troca o IP de saida a cada conexao ----
+// Suporta placeholders no usuario/senha: {session} (estavel por bucket/conta) e {rand} (aleatorio por conexao).
+// Ex.: http://user-session-{session}:pass@gateway.provider.com:7777
+export function isRotating() {
+  try { return !!(JSON.parse(fs.readFileSync(MODE_FILE(), 'utf8')).rotating); } catch { return false; }
+}
+export function setRotating(on) {
+  fs.mkdirSync(path.dirname(MODE_FILE()), { recursive: true });
+  const v = (on === true || on === 'on' || on === '1' || on === 'true');
+  fs.writeFileSync(MODE_FILE(), JSON.stringify({ rotating: v, at: new Date().toISOString() }, null, 2));
+  return { rotating: v };
+}
+function expandTemplate(raw, bucket = 0) {
+  if (!raw) return raw;
+  const token = 'b' + (Number.isInteger(bucket) ? Math.abs(bucket) : 0) + Math.random().toString(36).slice(2, 8);
+  return String(raw).replace(/\{session\}/gi, 's' + (Number.isInteger(bucket) ? Math.abs(bucket) : 0)).replace(/\{rand\}/gi, token);
+}
+export function rotatingProxy(bucket = 0) {
+  const list = listProxies();
+  if (!list.length) return null;
+  const base = list[(Math.abs(Number.isInteger(bucket) ? bucket : 0)) % list.length];
+  if (!isRotating()) return base;
+  // no modo rotativo, expande o template (sessao estavel por bucket = IP estavel por conta)
+  const raw = expandTemplate(base.raw, bucket);
+  return parseProxy(raw) || base;
+}
 
 export function parseProxy(line) {
   const s = String(line || '').trim();
   if (!s || s.startsWith('#')) return null;
   if (/^[a-z0-9]+:\/\//i.test(s)) {
     try {
-      const u = new URL(s);
+      // aceita templates {session}/{rand} no usuario/senha (gateway rotativo)
+      const safe = s.replace(/\{session\}/gi, 'sess').replace(/\{rand\}/gi, 'rand');
+      const u = new URL(safe);
       const server = u.protocol + '//' + u.host;
       const out = { server, raw: s };
       if (u.username) { out.username = decodeURIComponent(u.username); if (u.password) out.password = decodeURIComponent(u.password); }
@@ -166,10 +196,11 @@ export function proxyFor(key) {
   return list[proxyIndexOf(key)];
 }
 
-/** Proxy pelo bucket/indice (mesmo IP usado na geracao). */
+/** Proxy pelo bucket/indice (mesmo IP usado na geracao). No modo rotativo, expande a sessao do bucket. */
 export function proxyForBucket(bucket) {
   const list = listProxies();
   if (!list.length) return null;
+  if (isRotating()) return rotatingProxy(bucket);
   const b = Number.isInteger(bucket) ? ((bucket % list.length) + list.length) % list.length : 0;
   return list[b];
 }
@@ -179,6 +210,7 @@ export function proxyStatus() {
   const map = readGeo();
   const health = readHealth();
   const now = Date.now();
+  const rotating = isRotating();
   const proxies = list.map((p, i) => {
     const key = p.server + '|' + (p.username || '');
     const g = map[key] || {};
@@ -196,6 +228,7 @@ export function proxyStatus() {
   const uniqueIps = new Set(proxies.map(x => { try { return new URL(x.server).hostname; } catch { return x.server; } }));
   return {
     total: list.length,
+    rotating,
     diversity: { uniqueIps: uniqueIps.size, providers: isps.size, providersList: [...isps].slice(0, 10) },
     proxies,
   };
