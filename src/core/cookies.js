@@ -83,6 +83,36 @@ export async function restoreCookies(context, id) {
   } catch { return 0; }
 }
 
+/**
+ * Troca a conta DENTRO do mesmo navegador/aba, sem fechar nada:
+ * limpa os cookies do claude.ai, injeta o cookie da conta alvo e recarrega /chat.
+ * As conversas ficam no servidor de cada conta (historico preservado ao voltar).
+ */
+export async function switchAccount(page, context, id, { log = () => {} } = {}) {
+  try {
+    await context.clearCookies().catch(() => {});
+    const n = await restoreCookies(context, id);
+    if (!n) { log('  troca: conta ' + id + ' sem cookie salvo'); return { ok: false, reason: 'sem cookie' }; }
+    await page.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+    let org = null;
+    for (let i = 0; i < 4 && !org; i++) {
+      org = await page.evaluate(async () => {
+        try {
+          const r = await fetch('/api/organizations', { credentials: 'include' });
+          if (!r.ok) return null;
+          const j = await r.json();
+          return (j && j[0] && j[0].uuid) || null;
+        } catch { return null; }
+      }).catch(() => null);
+      if (!org) await new Promise(r => setTimeout(r, 800));
+    }
+    if (org) return { ok: true, org, via: 'cookie' };
+    return { ok: false, reason: 'cookie expirado' };
+  } catch (e) {
+    return { ok: false, reason: String((e && e.message) || e).slice(0, 120) };
+  }
+}
+
 export function removeCookies(id) {
   try { fs.rmSync(cookiePath(id), { force: true }); return true; } catch { return false; }
 }
