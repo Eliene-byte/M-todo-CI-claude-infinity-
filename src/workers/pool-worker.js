@@ -237,9 +237,11 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
 
 export async function runPool(provider, parallel = 1, opts = {}) {
   const pool = new Pool();
-  // so usa contas disponiveis (pula as ESGOTADAS que ainda estao na geladeira)
-  const accounts = pool.available(provider).filter(a => a.email);
-  if (!accounts.length) { warn('nenhuma conta disponivel (todas esgotadas/em geladeira) — rode m-todo gen para criar mais'); return []; }
+  // so usa contas disponiveis (pula as ESGOTADAS que ainda estao na geladeira).
+  // opts.waveId: opera SO nas contas daquela onda (contas antigas ignoradas).
+  let accounts = pool.available(provider).filter(a => a.email);
+  if (opts.waveId) accounts = accounts.filter(a => a.waveId === opts.waveId);
+  if (!accounts.length) { warn('nenhuma conta disponivel' + (opts.waveId ? ' na onda ' + opts.waveId : '') + ' — rode m-todo gen para criar contas novas'); return []; }
   const results = [];
   let idx = 0;
   // modo padrao (claude): UM navegador visivel que troca de conta por cookie, sem fechar abas.
