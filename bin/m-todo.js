@@ -34,7 +34,7 @@ function usage() {
   console.log('  vault save --pass S | vault load --pass S');
   console.log('  captcha [status|set --provider X --key Y|clear]  captcha automatico (capsolver/2captcha/anticaptcha)');
   console.log('  camoucat [status|fetch [--force] [--conns N]]  browser do Camoucat: pula se ja baixado, senao baixa rapido (paralelo+espelho)');
-  console.log('  daemon [status|install [--target N] [--interval MIN] [--task] [--headless] [--no-start]|uninstall|stop|log|run]  modo continuo em segundo plano');
+  console.log('  daemon [status|start [--target N] [--interval MIN] [--headless]|install [--autostart] [--task]|uninstall|stop|log|run]  modo continuo em segundo plano (so inicia agora; --autostart p/ iniciar com o Windows)');
   console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, camoucat, pool');
   console.log('  serve [--port 4173]');
   console.log('  gen N                                  gera N contas novas (1-60) no pool');
@@ -193,13 +193,13 @@ async function main() {
       }
       if (sub === 'stop') { out(stopDaemon()); break; }
       if (sub === 'status') { out(daemonStatus()); break; }
-      if (sub === 'install') {
-        out(installAutostart({ target, intervalMin, headless, task: has('task'), startNow: !has('no-start') }));
+      if (sub === 'install' || sub === 'start') {
+        out(installAutostart({ target, intervalMin, headless, task: has('task'), autostart: has('autostart'), startNow: !has('no-start') }));
         break;
       }
-      if (sub === 'uninstall') { out(uninstallAutostart()); break; }
+      if (sub === 'uninstall') { out({ ...uninstallAutostart(), note: 'autostart removido (o daemon em execucao continua ate daemon stop)' }); break; }
       if (sub === 'log') { console.log(daemonTailLog(parseInt(flag('lines') || '30', 10) || 30).join('\n')); break; }
-      console.log('daemon status|install [--target N] [--interval MIN] [--task] [--headless] [--no-start]|uninstall|stop|log|run');
+      console.log('daemon status|start [--target N] [--interval MIN] [--headless]|install [--autostart] [--task]|uninstall|stop|log|run [--once]');
       break;
     }
     case 'camoucat': {
