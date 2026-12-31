@@ -1,9 +1,9 @@
 // src/core/generator.js — gerador de contas dinâmico (nao depende de lista fixa)
 // Gera email no inboxzu, dispara o magic link pelo browser, captura o link
-// e devolve { email, magicLink }. O chamador roda com Playwright (hCaptcha).
+// e devolve { email, magicLink }. O chamador roda com Playwright (captcha nao e mais exigido).
 import { Pool } from './pool.js';
 import { gotoClaude } from '../connectors/claude.js';
-import { resolve as resolveCaptcha } from './captcha.js';
+import { resolve as resolveCaptcha, hasCaptcha } from './captcha.js';
 import { installCaptchaHook } from './solver.js';
 import { newestMessage } from './inbox.js';
 
@@ -65,9 +65,9 @@ export async function sendMagicLink(page, email, log) {
   await inp.waitFor({ timeout: 30000 });
   await inp.fill(email);
   await page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first().click();
-  // tolera o hCaptcha aparecer antes da tela de confirmacao
+  // espera a tela de confirmacao (captcha nao e mais exigido; tolera se aparecer)
   await page.waitForFunction(
-    () => /Confira seu e-mail/i.test(document.body.innerText || '') || !!document.querySelector('iframe[src*="hcaptcha"], .h-captcha'),
+    () => /Confira seu e-mail/i.test(document.body.innerText || '') || !!document.querySelector('[data-step="sent"][data-active], [data-step="code"][data-active]') || !!document.querySelector('iframe[src*="hcaptcha"], .h-captcha'),
     { timeout: 30000 }
   ).catch(() => {});
   return true;
@@ -75,8 +75,8 @@ export async function sendMagicLink(page, email, log) {
 
 /**
  * Enche o pool de contas claude ate o ALVO (quantidade escolhida no wizard/setup/--gen).
- * Cada volta: gera email no inboxzu -> dispara o magic link -> espera o humano no captcha
- * (se houver) -> captura o link mais novo -> grava no pool (preenchendo slot vazio primeiro).
+ * Cada volta: gera email no inboxzu -> dispara o magic link -> captura o link mais novo -> grava no pool
+ * (preenchendo slot vazio primeiro). Captcha nao e mais exigido; se aparecer, e tratado sem travar.
  * Erro numa conta nao derruba o lote: registra, tenta de novo, respeita o teto de tentativas.
  */
 export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3 } = {}) {
@@ -91,8 +91,7 @@ export async function createAccounts(page, target, { addToPool = true, log = con
   }
   const maxAttempts = want * maxFactor;
   let attempts = 0;
-  let abortedForCaptcha = false;
-  while (count() < want && attempts < maxAttempts && !abortedForCaptcha) {
+  while (count() < want && attempts < maxAttempts) {
     attempts++;
     const n = count() + 1;
     const tag = '[' + n + '/' + want + ']';
@@ -103,12 +102,10 @@ export async function createAccounts(page, target, { addToPool = true, log = con
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           await sendMagicLink(page, email, (m) => log && log(m));
-          const cap = await resolveCaptcha(page, { log, timeoutMs: 150000 }).catch((e) => ({ ok: false, how: 'erro', note: String((e && e.message) || e) }));
-          if (!cap || !cap.ok) {
-            abortedForCaptcha = true;
-            lastErr = new Error('captcha nao resolvido (' + String((cap && (cap.how || cap.note)) || 'timeout') + ')');
-            log('  ! captcha nao resolvido a tempo - rode com o servico configurado (node bin/m-todo.js captcha set --provider X --key Y) ou resolva na janela; geracao pausada');
-            break;
+          // captcha nao e mais exigido: so tenta se houver widget na tela e nunca bloqueia o lote
+          if (await hasCaptcha(page)) {
+            const cap = await resolveCaptcha(page, { log, timeoutMs: 45000 }).catch(() => ({ ok: false }));
+            if (!cap || !cap.ok) log('  ! captcha presente mas nao resolvido - seguindo mesmo assim');
           }
         } catch (e) { lastErr = e; }
         let wait = 1500;
@@ -121,7 +118,6 @@ export async function createAccounts(page, target, { addToPool = true, log = con
         if (magic) break;
       }
       if (!magic) {
-        if (abortedForCaptcha) break;
         log('  ! ' + tag + ' ' + email + ' sem link/codigo' + (lastErr ? ' (' + String((lastErr && lastErr.message) || lastErr).slice(0, 100) + ')' : '') + ' - tentativa ' + attempts + '/' + maxAttempts);
         continue;
       }
@@ -137,6 +133,6 @@ export async function createAccounts(page, target, { addToPool = true, log = con
     }
   }
   const got = count();
-  log('  pool: ' + got + '/' + want + ' contas com e-mail' + (abortedForCaptcha ? ' (geracao pausada: captcha nao resolvido)' : (got < want ? ' (teto de ' + maxAttempts + ' tentativas atingido - rode de novo para completar)' : ' - alvo completo')));
+  log('  pool: ' + got + '/' + want + ' contas com e-mail' + (got < want ? ' (teto de ' + maxAttempts + ' tentativas atingido - rode de novo para completar)' : ' - alvo completo'));
   return out;
 }
