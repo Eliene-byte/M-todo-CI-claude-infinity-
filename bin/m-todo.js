@@ -43,7 +43,7 @@ function usage() {
   console.log('  daemon [status|start [--target N] [--interval MIN] [--headless]|install [--autostart] [--task]|uninstall|stop|log|run]  modo continuo em segundo plano (so inicia agora; --autostart p/ iniciar com o Windows)');
   console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, camoucat, pool');
   console.log('  serve [--port 4173]');
-  console.log('  gen N [--rate H] [--visible]           gera N contas novas (1-7000) em segundo plano no pool');
+  console.log('  gen N [--rate H] [--headless]          gera N contas novas (1-7000) no pool — janela VISIVEL em tempo real por padrao (--headless = segundo plano)');
   console.log('  auto [--parallel 1] [--gen N] [--rate H]  faz tudo: gera em segundo plano (ate 7000) e ativa no navegador que troca de conta sem fechar abas [--exit p/ fechar ao terminar]');
   console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 15, max 20 sem proxy)');
   console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
@@ -219,9 +219,9 @@ async function main() {
     case 'gen': {
       const rawN = argv[1] && !argv[1].startsWith('--') ? argv[1] : (flag('count') || 1);
       const n = Math.max(1, Math.min(7000, parseInt(rawN, 10) || 1));
-      // padrao: segundo plano (headless). Use --visible para ver a janela.
-      // com proxies: um browser headless por IP (bucket) para o teto ser por IP mesmo.
-      const gen = makeGenLauncher({ headless: !has('visible'), log: (m) => console.log('  ' + m) });
+      // padrao: janela VISIVEL (criacao em tempo real). --headless = segundo plano, sem janela.
+      // com proxies: um browser por IP (bucket) para o teto ser por IP mesmo.
+      const gen = makeGenLauncher({ headless: has('headless'), log: (m) => console.log('  ' + m) });
       try {
         const res = await createAccounts(null, n, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch });
         out(res);
@@ -248,9 +248,9 @@ async function main() {
       if (have < want) {
         out({ step: 'gen', target: want, have, faltam: want - have, reason: 'enchendo o pool ate o alvo escolhido' });
         s.target = want; save(s);
-        const gen = makeGenLauncher({ headless: !has('visible'), log: (m) => console.log('  ' + m) });
+        const gen = makeGenLauncher({ headless: has('headless'), log: (m) => console.log('  ' + m) });
         try {
-          // geracao roda em segundo plano (headless), um browser por IP quando ha proxies; --visible mostra a janela
+          // geracao com janela visivel (tempo real) por padrao; --headless = segundo plano; um browser por IP quando ha proxies
           await createAccounts(null, want, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch });
         } catch (e) {
           console.error('auto: geracao falhou: ' + String((e && e.message) || e));
