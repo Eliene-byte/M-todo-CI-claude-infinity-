@@ -28,26 +28,37 @@ export function saveConversations(id, data) {
  */
 export async function fetchConversations(page, org) {
   if (!page || !org) return { ok: false, conversations: [], error: 'sem page/org' };
-  try {
-    const res = await page.evaluate(async (org) => {
-      const out = { ok: false, conversations: [], error: null };
-      try {
-        const r = await fetch(`/api/organizations/${org}/chat_conversations_v2?limit=200&offset=0&archived=false&light_settings=true&short_summaries=true&consistency=eventual`, { credentials: 'include' });
-        if (!r.ok) { out.error = 'HTTP ' + r.status; return out; }
-        const j = await r.json();
-        const arr = j.data || j.conversations || (Array.isArray(j) ? j : []);
-        out.conversations = arr.map(c => ({
-          uuid: c.uuid, name: c.name || c.title || '(sem titulo)', summary: c.summary || null,
-          created_at: c.created_at || null, updated_at: c.updated_at || null,
-          is_starred: !!c.is_starred, is_archived: !!c.is_archived, model: c.model || null,
-          url: 'https://claude.ai/chat/' + c.uuid,
-        }));
-        out.ok = true;
-      } catch (e) { out.error = String((e && e.message) || e).slice(0, 140); }
-      return out;
-    }, org).catch(e => ({ ok: false, conversations: [], error: String((e && e.message) || e).slice(0, 140) }));
-    return res;
-  } catch (e) { return { ok: false, conversations: [], error: String((e && e.message) || e).slice(0, 140) }; }
+  // tenta ate 3x: se a pagina navegar no meio (Execution context was destroyed) repete
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await page.evaluate(async (org) => {
+        const out = { ok: false, conversations: [], error: null };
+        try {
+          const r = await fetch(`/api/organizations/${org}/chat_conversations_v2?limit=200&offset=0&archived=false&light_settings=true&short_summaries=true&consistency=eventual`, { credentials: 'include' });
+          if (!r.ok) { out.error = 'HTTP ' + r.status; return out; }
+          const j = await r.json();
+          const arr = j.data || j.conversations || (Array.isArray(j) ? j : []);
+          out.conversations = arr.map(c => ({
+            uuid: c.uuid, name: c.name || c.title || '(sem titulo)', summary: c.summary || null,
+            created_at: c.created_at || null, updated_at: c.updated_at || null,
+            is_starred: !!c.is_starred, is_archived: !!c.is_archived, model: c.model || null,
+            url: 'https://claude.ai/chat/' + c.uuid,
+          }));
+          out.ok = true;
+        } catch (e) { out.error = String((e && e.message) || e).slice(0, 140); }
+        return out;
+      }, org);
+      if (res && res.ok) return res;
+      const err = String((res && res.error) || '');
+      if (/context was destroyed|navigat|Target closed/i.test(err)) { await new Promise(r => setTimeout(r, 800)); continue; }
+      return res || { ok: false, conversations: [], error: 'sem resposta' };
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      if (/context was destroyed|navigat/i.test(msg)) { await new Promise(r => setTimeout(r, 800)); continue; }
+      return { ok: false, conversations: [], error: msg.slice(0, 140) };
+    }
+  }
+  return { ok: false, conversations: [], error: 'pagina em navegacao demais' };
 }
 
 /**
