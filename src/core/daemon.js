@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { load, save, log as stateLog } from './state.js';
 import { Pool } from './pool.js';
 import { routerStep } from './router-pool.js';
+import * as progress from './progress.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clampTarget = (n) => Math.max(1, Math.min(7000, parseInt(n, 10) || 20));
@@ -247,6 +248,8 @@ export async function runDaemon(opts = {}) {
     const waveCount = waveId ? pool.waveAccounts(waveId, 'claude').length : 0;
     const avail = waveId ? pool.available('claude', { waveId }).filter(a => a.email).length : 0;
     say('ciclo ' + n + ': onda=' + (waveId || 'nenhuma') + ' contas_novas=' + waveCount + '/' + (wave ? wave.target : tgt) + ' disponiveis=' + avail + ' (antigas nao contam)');
+    say('  ' + progress.line(waveCount, wave ? wave.target : tgt, 'onda ' + (waveId || '-')));
+    say('  ' + progress.line(avail, Math.max(1, waveCount), 'disponiveis na onda'));
     if (!waveId) say('  sem onda ativa — roteador vai criar ' + tgt + ' conta(s) NOVA(S)');
     else if (avail === 0) say('  onda esgotou/sem disponiveis — roteador decide (espera esfriar ou cria onda nova)');
     try {
