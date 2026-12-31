@@ -1,5 +1,7 @@
-// Claude Web (validado 2026-12-30, 10/10)
-// Fluxo: e-mail -> captcha -> pega o e-mail do Claude no inbox -> abre o link OU cola o codigo -> aceita tudo -> /chat + org
+// Claude Web (fluxo real validado pelo HTML/JS de 2026-12-31)
+// Fluxo: e-mail -> hCaptcha -> "Confira seu e-mail" -> pega o e-mail no inbox -> abre o magic link
+// em nova aba -> confirma o login (ou captura o codigo exibido em [data-link-code]) -> cola o
+// codigo no campo #code da tela de login (data-step="code") -> clica verificar -> aceita tudo -> /chat + org
 import { randomUUID } from 'node:crypto';
 import { resolve as resolveCaptcha, installCaptchaHook } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
@@ -23,7 +25,6 @@ export async function gotoClaude(page, path, onStep) {
       const res = await page.goto('https://claude.ai' + p, { waitUntil: 'domcontentloaded', timeout: 45000 });
       const status = res ? res.status() : 0;
       if (status === 403) {
-        // resposta 403 do Cloudflare pode ser o desafio JS que resolve sozinho na pagina
         for (let w = 0; w < 6; w++) {
           await sleep(2000);
           const okPage = await page.evaluate(() =>
@@ -60,70 +61,230 @@ export async function gotoClaude(page, path, onStep) {
   throw lastErr || new Error('nao consegui abrir claude.ai');
 }
 
-// ---- codigo de verificacao (OTP por e-mail) ----
-export async function otpKind(page) {
+// ---- estado da pagina de login (markup real: data-step=sent|code, #code, [data-action=enter-code], [data-submit=code]) ----
+async function loginState(page) {
   return page.evaluate(() => {
     const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-    const enabled = (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true' && el.getAttribute('readonly') === null;
-    const inputs = [...document.querySelectorAll('input')].filter(i => vis(i) && enabled(i));
-    const single = inputs.find(i => {
-      const s = (i.getAttribute('autocomplete') || '') + ' ' + (i.getAttribute('inputmode') || '') + ' ' + (i.getAttribute('name') || '') + ' ' + (i.id || '') + ' ' + (i.getAttribute('placeholder') || '');
-      return /one-time-code/i.test(s) || /code|c[oó]digo|otp|verification|verifica|pin/i.test(s) || /numeric/.test(s) || Number(i.maxLength) === 6;
-    });
-    if (single) return 'single';
-    const ones = inputs.filter(i => Number(i.maxLength) === 1 || /one-time-code/i.test(i.getAttribute('autocomplete') || ''));
-    if (ones.length >= 4) return 'multi';
-    return null;
+    const active = document.querySelector('[data-step][data-active]');
+    const step = active ? active.getAttribute('data-step') : null;
+    const body = document.body?.innerText || '';
+    const errEl = document.querySelector('[data-slot="code"]:not([hidden])');
+    let err = '';
+    if (errEl && vis(errEl)) err = (errEl.innerText || errEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const codeInput = document.querySelector('#code, input[data-testid="code"]');
+    return {
+      path: location.pathname,
+      step,
+      hasCodeInput: !!(codeInput && vis(codeInput)),
+      err,
+      body: body.replace(/\s+/g, ' ').trim().slice(0, 500),
+    };
   }).catch(() => null);
 }
 
-async function enterCode(page, code, onStep) {
-  const kind = await otpKind(page);
-  if (!kind) return false;
-  const digits = String(code).replace(/\s+/g, '');
-  if (kind === 'multi') {
-    const boxes = page.locator('input[maxlength="1"]');
-    const n = await boxes.count();
-    for (let i = 0; i < Math.min(n, digits.length); i++) {
-      await boxes.nth(i).fill(digits[i]).catch(() => {});
-    }
-  } else {
-    const filled = await page.evaluate((val) => {
-      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-      const inputs = [...document.querySelectorAll('input')].filter(i => vis(i) && !i.disabled);
-      const inp = inputs.find(i => {
-        const s = (i.getAttribute('autocomplete') || '') + ' ' + (i.getAttribute('inputmode') || '') + ' ' + (i.getAttribute('name') || '') + ' ' + (i.id || '') + ' ' + (i.getAttribute('placeholder') || '');
-        return /one-time-code/i.test(s) || /code|c[oó]digo|otp|verification|verifica|pin/i.test(s) || /numeric/.test(s) || Number(i.maxLength) === 6;
-      });
-      if (!inp) return false;
-      inp.focus();
-      const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-      set.call(inp, val);
-      inp.dispatchEvent(new Event('input', { bubbles: true }));
-      inp.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;
-    }, digits).catch(() => false);
-    if (!filled) return false;
-  }
-  onStep && onStep('codigo do e-mail colado: ' + digits);
-  await sleep(300);
-  // clica verificar/continuar/entrar
+// detecta o campo de codigo (single input #code ou variantes) — mantido para compatibilidade
+const OTP_PAGE_FN = () => {
+  const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const enabled = (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true' && el.getAttribute('readonly') === null;
+  const inputs = [...document.querySelectorAll('input')].filter(i => vis(i) && enabled(i) && !/^(hidden|checkbox|radio|email|password|search|file|submit)$/i.test(i.type || 'text'));
+  const label = (i) => [i.getAttribute('autocomplete'), i.getAttribute('inputmode'), i.name, i.id, i.getAttribute('placeholder'), i.getAttribute('aria-label')].join(' ');
+  if (inputs.some(i => /one-time-code|numeric|code|c[o\u00f3]digo|otp|verifica|pin/i.test(label(i)))) return true;
+  if (inputs.filter(i => Number(i.maxLength) === 1).length >= 4) return true;
+  const body = document.body?.innerText || '';
+  if (!!document.querySelector('[data-step="code"][data-active]')) return true;
+  if (inputs.length >= 1 && inputs.length <= 6 && /c[o\u00f3]digo|verification code|verify your email|confira seu e-mail|we sent|enviamos/i.test(body) && !/Digite seu e-mail|Enter your email/i.test(body)) return true;
+  return false;
+};
+
+export async function otpKind(page) {
+  return page.evaluate((fnSrc) => {
+    const fn = eval('(' + fnSrc + ')');
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const enabled = (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true' && el.getAttribute('readonly') === null;
+    const inputs = [...document.querySelectorAll('input')].filter(i => vis(i) && enabled(i) && !/^(hidden|checkbox|radio|email|password|search|file|submit)$/i.test(i.type || 'text'));
+    const ones = inputs.filter(i => Number(i.maxLength) === 1);
+    if (ones.length >= 4) return 'multi';
+    const label = (i) => [i.getAttribute('autocomplete'), i.getAttribute('inputmode'), i.name, i.id, i.getAttribute('placeholder'), i.getAttribute('aria-label')].join(' ');
+    const single = inputs.find(i => /one-time-code|numeric|code|c[o\u00f3]digo|otp|verifica|pin/i.test(label(i)) || (Number(i.maxLength) >= 4 && Number(i.maxLength) <= 8));
+    if (single) return 'single';
+    if (inputs.length >= 1 && inputs.length <= 6 && fn()) return 'single';
+    return null;
+  }, OTP_PAGE_FN.toString()).catch(() => null);
+}
+
+// clica no link "Informe o codigo de validacao" da tela "Confira seu e-mail" para abrir o passo do codigo
+async function openCodeStep(page) {
   const clicked = await page.evaluate(() => {
     const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-    const enabled = (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
-    const els = [...document.querySelectorAll('button,[role=button],input[type=submit],a')];
-    const re = /^\s*(verificar|verify|continuar|continue|entrar|sign in|log in|confirmar|confirm|enviar|submit|validar)\s*$/i;
-    const el = els.find(x => vis(x) && enabled(x) && re.test((x.textContent || x.value || '').trim()));
-    if (!el) return false;
-    el.click(); return true;
+    const direct = document.querySelector('[data-action="enter-code"] button, [data-testid="enter-code"] button, [data-action="enter-code"], [data-testid="enter-code"]');
+    if (direct && vis(direct)) { direct.click(); return true; }
+    const b = [...document.querySelectorAll('button,a,[role=button]')].find(x => vis(x) && !x.disabled && /informe o c[o\u00f3]digo|enter (the )?code|use (a )?code|usar c[o\u00f3]digo|digite o c[o\u00f3]digo/i.test((x.textContent || '').trim()));
+    if (b) { b.click(); return true; }
+    return false;
+  }).catch(() => false);
+  if (!clicked) return false;
+  for (let i = 0; i < 20; i++) {
+    const st = await loginState(page);
+    if (st && (st.step === 'code' || st.hasCodeInput)) return true;
+    await sleep(300);
+  }
+  return false;
+}
+
+// cola o codigo no campo #code da tela de login e clica em "Verificar endereco de e-mail"
+export async function enterCode(page, code, onStep) {
+  const clean = String(code || '').replace(/\s+/g, '');
+  if (!clean) return false;
+  let st = await loginState(page);
+  if (!st) return false;
+  if (!(st.step === 'code' || st.hasCodeInput)) {
+    const opened = await openCodeStep(page);
+    if (!opened) return false;
+    st = await loginState(page);
+    if (!st) return false;
+  }
+  const filled = await page.evaluate((val) => {
+    const inp = document.querySelector('#code') || document.querySelector('input[data-testid="code"]');
+    if (!inp) return false;
+    inp.focus();
+    const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    set.call(inp, '');
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    set.call(inp, val);
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    return inp.value === val;
+  }, clean).catch(() => false);
+  if (!filled) return false;
+  onStep && onStep('codigo colado no campo #code: ' + clean);
+  await sleep(250);
+  const clicked = await page.evaluate(() => {
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const btn = document.querySelector('[data-submit="code"] button[type="submit"], [data-submit="code"] button, [data-form="code"] button[type="submit"], button[data-testid="continue"][type="submit"]');
+    if (btn && vis(btn) && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') { btn.click(); return true; }
+    const form = document.querySelector('[data-form="code"]');
+    if (form) { try { form.requestSubmit(); return true; } catch {} }
+    return false;
   }).catch(() => false);
   if (!clicked) await page.keyboard.press('Enter').catch(() => {});
-  await sleep(1500);
   return true;
 }
 
-// ---- aceita tudo (termos, cookies, onboarding) ate /chat ----
-export async function acceptAll(page, email, { timeoutMs = 120000, onStep = () => {}, sleepFn = sleep } = {}) {
+// espera o resultado do codigo: saiu de /login = ok; banner de erro = recusado
+async function waitCodeResult(page, timeoutMs, sleepFn = sleep) {
+  const t0 = Date.now();
+  let lastErr = '';
+  while (Date.now() - t0 < timeoutMs) {
+    const st = await loginState(page);
+    if (st) {
+      if (st.path && !st.path.startsWith('/login') && !st.path.startsWith('/magic-link')) return { ok: true, st };
+      if (st.err) { lastErr = st.err; return { ok: false, err: st.err, st }; }
+      if (st.step === 'second_factor' || st.step === 'identity_required' || st.step === 'chooser') return { ok: true, st };
+      if (st.err) lastErr = st.err;
+    }
+    await sleepFn(400);
+  }
+  return { ok: false, err: lastErr || 'sem resposta do servidor', timeout: true };
+}
+
+// ---- abre o magic link em uma nova aba do MESMO contexto (mesmos cookies) e conclui o link ----
+async function openLinkTab(page, link, onStep, sleepFn) {
+  const ctx = page.context();
+  let lp = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      lp = await ctx.newPage();
+      await lp.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      return lp;
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      if (lp) await lp.close().catch(() => {});
+      if (/ERR_BLOCKED_BY_RESPONSE|net::ERR_/i.test(msg)) {
+        onStep && onStep('bloqueio ao abrir o link (' + msg.split(/\s/)[0].slice(0, 50) + ') — tentando de novo');
+        await sleepFn(1200 + attempt * 1500);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error('nao abriu o link de login (ERR_BLOCKED_BY_RESPONSE?)');
+}
+
+async function linkTabState(lp) {
+  return lp.evaluate(() => {
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const body = document.body?.innerText || '';
+    const codeStep = !!document.querySelector('[data-step="code"][data-active]');
+    const sentStep = !!document.querySelector('[data-step="sent"][data-active]');
+    const codeEl = document.querySelector('[data-link-code]');
+    let linkCode = '';
+    if (codeEl && vis(codeEl)) {
+      const c = (codeEl.innerText || codeEl.textContent || '').replace(/\s+/g, ' ').trim();
+      if (/^[A-Za-z0-9 -]{4,12}$/.test(c)) linkCode = c;
+    }
+    const btns = [...document.querySelectorAll('button,[role=button],a')].filter(vis);
+    const texts = btns.map(b => (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const email = (document.querySelector('[data-address],.si-address')?.textContent || '').trim().toLowerCase();
+    return {
+      path: location.pathname,
+      codeStep, sentStep, linkCode,
+      texts: texts.slice(0, 20),
+      addr: email,
+      invalid: /couldn.t verify|n[a\u00e3]o foi poss[i\u00ed]vel verificar|link expirou|link expirado|expired|inv[a\u00e1]lido/i.test(body),
+      body: body.replace(/\s+/g, ' ').trim().slice(0, 400),
+    };
+  }).catch(() => null);
+}
+
+async function handleLinkTab(lp, email, onStep, sleepFn = sleep) {
+  const t0 = Date.now();
+  let clicks = 0;
+  while (Date.now() - t0 < 45000) {
+    let st = null;
+    try { st = await linkTabState(lp); } catch { await sleepFn(400); continue; }
+    if (!st) { await sleepFn(400); continue; }
+    // saiu de /login ou /magic-link = logado (ou caiu em onboarding)
+    if (st.path && !/^\/(login|magic-link)/.test(st.path)) return { loggedIn: true };
+    if (st.codeStep) return { codeStep: true };
+    if (st.linkCode) return { code: st.linkCode };
+    if (st.sentStep) {
+      await lp.evaluate(() => {
+        const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const direct = document.querySelector('[data-action="enter-code"] button, [data-testid="enter-code"] button, [data-action="enter-code"]');
+        if (direct && vis(direct)) direct.click();
+      }).catch(() => {});
+      await sleepFn(800);
+      continue;
+    }
+    // tela de confirmacao do magic link ("Continuar como <email>")
+    const lc = email.toLowerCase();
+    const confirm = st.texts.find(t => /continuar como|continue as|entrar como|log in as/i.test(t))
+      || st.texts.find(t => lc && t.toLowerCase().includes(lc))
+      || st.texts.find(t => /^(continuar|continue)$/i.test(t) && !/cookie/i.test(t));
+    if (confirm) {
+      if (clicks < 5) {
+        clicks++;
+        onStep && onStep('confirmando o login no link (' + confirm.slice(0, 46) + ')');
+        await lp.evaluate((label) => {
+          const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+          const els = [...document.querySelectorAll('button,[role=button],a')].filter(vis);
+          const el = els.find(x => ((x.innerText || x.textContent || '').replace(/\s+/g, ' ').trim()) === label);
+          if (el) el.click();
+        }, confirm).catch(() => {});
+        await sleepFn(1300);
+        continue;
+      }
+      await sleepFn(700);
+      continue;
+    }
+    if (st.invalid) return { invalid: true, text: st.body.slice(0, 140) };
+    await sleepFn(500);
+  }
+  return { timeout: true };
+}
+
+// ---- aceita tudo (cookies, termos, onboarding, confirmacao de email) ate /chat ----
+export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () => {}, sleepFn = sleep } = {}) {
   const deadline = Date.now() + timeoutMs;
   let lastAct = '';
   while (Date.now() < deadline) {
@@ -133,32 +294,37 @@ export async function acceptAll(page, email, { timeoutMs = 120000, onStep = () =
       const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
       const clickRe = (re) => {
         const els = [...document.querySelectorAll('button,a,[role=button],input[type=submit]')];
-        const el = els.find(x => vis(x) && enabled(x) && re.test(norm(x.textContent || x.value || '')));
+        const el = els.find(x => vis(x) && enabled(x) && !/cookie/i.test(norm(x.textContent || x.value || '')) && re.test(norm(x.textContent || x.value || '')));
         if (!el) return null;
         try { el.click(); } catch { return null; }
         return norm(el.textContent || el.value || '').slice(0, 40) || 'click';
       };
       const body = document.body?.innerText || '';
-      if (location.pathname.startsWith('/chat')) return { done: true, action: 'chat' };
-      if (location.pathname.startsWith('/magic-link') && /Couldn.t verify|Não foi possível verificar|nao foi possivel verificar/i.test(body)) {
-        const b = clickRe(/log in with code|entrar com c[oó]digo|usar c[oó]digo|sign in with code|get a new link|reenviar/i);
+      const path = location.pathname;
+      if (path.startsWith('/chat')) return { done: true, action: 'chat' };
+      // magic-link: confirmacao "Continuar como <email>"
+      let b = clickRe(/^continuar como\b|^continue as\b|^entrar como\b|^log in as\b/i);
+      if (!b && emailArg) b = clickRe(new RegExp('^' + String(emailArg).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i'));
+      if (b) return { action: 'confirm:' + b };
+      if (path.startsWith('/magic-link') && /couldn.t verify|n[a\u00e3]o foi poss[i\u00ed]vel verificar/i.test(body)) {
+        b = clickRe(/log in with code|entrar com c[o\u00f3]digo|usar c[o\u00f3]digo|sign in with code|get a new link|reenviar/i);
         if (b) return { action: 'recover:' + b };
       }
+      // cookies primeiro (nao bloqueiam)
+      b = clickRe(/^aceitar todos os cookies$|^accept all cookies$|^aceitar tudo$|^accept all$|^aceitar todos$|^allow all$|^aceitar e continuar$|^accept and continue$/i);
+      if (b) return { action: 'cookies:' + b };
       // tela de termos "Vamos criar sua conta"
       if (/Vamos criar sua conta|Let.s create your account|Create your account|Crie sua conta/i.test(body)) {
         const cb = [...document.querySelectorAll('input[type=checkbox]')].filter(x => vis(x) && enabled(x)).find(x => !x.checked);
         if (cb) { cb.click(); return { action: 'check' }; }
-        const b = clickRe(/^\s*(criar conta|create account)\s*$/i);
+        b = clickRe(/^criar conta$|^create account$/i);
         if (b) return { action: 'create:' + b };
       }
       // escolhas do onboarding
-      let b = clickRe(/^\s*Para uso pessoal\s*$/i) || clickRe(/^\s*(Usar o Claude gratuitamente|Use Claude for free|Continuar gratuitamente|Start with free)\s*$/i);
+      b = clickRe(/^Para uso pessoal$/i) || clickRe(/^(Usar o Claude gratuitamente|Use Claude for free|Continuar gratuitamente|Start with free)$/i);
       if (b) return { action: 'onboard:' + b };
-      b = clickRe(/^\s*(Configurar depois|Set up later|Do this later|Agora não|Maybe later|Not now)\s*$/i);
+      b = clickRe(/^(Configurar depois|Set up later|Do this later|Agora n[a\u00e3]o|Maybe later|Not now)$/i);
       if (b) return { action: 'later:' + b };
-      // cookies / termos gerais: aceitar tudo
-      b = clickRe(/^\s*(aceitar tudo|accept all|aceitar todos|allow all|aceitar e continuar|accept and continue|aceito|i agree|concordo|concordar)\s*$/i);
-      if (b) return { action: 'accept:' + b };
       // qualquer checkbox visivel desmarcado (termos, marketing) -> marca
       const cbs = [...document.querySelectorAll('input[type=checkbox]')].filter(x => vis(x) && enabled(x) && !x.checked);
       if (cbs.length) { cbs[0].click(); return { action: 'check' }; }
@@ -167,15 +333,14 @@ export async function acceptAll(page, email, { timeoutMs = 120000, onStep = () =
       if (sw && vis(sw)) {
         if (sw.getAttribute('aria-checked') === 'true') { sw.click(); return { action: 'switch-off' }; }
       }
-      // tela de "pular" / nome
-      b = clickRe(/^\s*(Pular|Skip|Pular por agora|Skip for now)\s*$/i);
+      b = clickRe(/^(Pular|Skip|Pular por agora|Skip for now)$/i);
       if (b) return { action: 'skip:' + b };
-      if (/nome|name/i.test(body)) {
+      if (/nome|name/i.test(body) && !/c[o\u00f3]digo|verification code|confira seu e-mail/i.test(body)) {
         const input = [...document.querySelectorAll('input')].find(i => {
           const t = (i.getAttribute('type') || 'text').toLowerCase();
           return (t === 'text' || t === '') && vis(i) && enabled(i);
         });
-        if (input) {
+        if (input && !/email/i.test((input.getAttribute('autocomplete') || '') + ' ' + (input.name || '') + ' ' + (input.id || ''))) {
           if (!input.value) {
             const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
             set.call(input, String(emailArg || '').split('@')[0] || 'user');
@@ -185,12 +350,11 @@ export async function acceptAll(page, email, { timeoutMs = 120000, onStep = () =
           }
         }
       }
-      // botoes finais
-      b = clickRe(/^\s*(Concluir|Finish|Ir para o Claude|Open Claude|Começar|Get started|Vamos lá|Let.s go|Entendi|Got it|OK)\s*$/i);
+      b = clickRe(/^(Concluir|Finish|Ir para o Claude|Open Claude|Come[c\u00e7]ar|Get started|Vamos l[a\u00e1]|Let.s go|Entendi|Got it|OK|Ok)$/i);
       if (b) return { action: 'finish:' + b };
-      b = clickRe(/^\s*(Continuar|Continue|Próximo|Next|Next step|Avançar)\s*$/i);
+      b = clickRe(/^(Continuar|Continue|Pr[o\u00f3]ximo|Next|Next step|Avan[c\u00e7]ar)$/i);
       if (b) return { action: 'continue:' + b };
-      b = clickRe(/^\s*(Ignorar|Dismiss|Fechar|Close)\s*$/i);
+      b = clickRe(/^(Ignorar|Dismiss|Fechar|Close)$/i);
       if (b) return { action: 'dismiss:' + b };
       return { action: null };
     }, email).catch(() => ({ action: null }));
@@ -200,14 +364,153 @@ export async function acceptAll(page, email, { timeoutMs = 120000, onStep = () =
       onStep && onStep('onboarding: ' + st.action);
       lastAct = st.action;
     }
-    if (!st.action) {
-      // as vezes a pagina esta navegando; espera um pouco e tenta de novo
-      await sleepFn(400);
-    } else {
-      await sleepFn(350);
-    }
+    await sleepFn(st.action ? 350 : 400);
   }
   return await page.evaluate(() => location.pathname.startsWith('/chat')).catch(() => false);
+}
+
+// pede reenvio do e-mail na tela "Confira seu e-mail" e espera chegar um e-mail mais novo que o atual
+async function resendAndWait(page, email, prevId, inboxUrl, onStep, sleepFn) {
+  const clicked = await page.evaluate(() => {
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const b = document.querySelector('[data-action="resend"] button, [data-testid="login-resend"] button, [data-action="resend"], [data-testid="login-resend"]');
+    if (b && vis(b) && !b.disabled) { b.click(); return true; }
+    return false;
+  }).catch(() => false);
+  if (!clicked) return null;
+  onStep && onStep('reenvio solicitado — aguardando novo e-mail');
+  let wait = 2000;
+  for (let i = 0; i < 12; i++) {
+    await sleepFn(wait);
+    wait = Math.min(Math.round(wait * 1.5), 6000);
+    const m = await newestMessage(email, inboxUrl).catch(() => null);
+    if (m && (Number(m.id) !== Number(prevId)) && (m.code || m.link)) return m;
+  }
+  return null;
+}
+
+const LINK_PAGE_RE = /^\/(?:login|magic-link)/;
+
+// ---- completa o login a partir do e-mail (codigo e/ou link) e aceita tudo ----
+export async function completeLogin(page, email, mail, opts = {}) {
+  const sleepFn = opts.sleep || sleep;
+  const onStep = opts.onStep || (() => {});
+  const inboxUrl = opts.inboxUrl;
+
+  let current = mail;
+  let finalPage = null;
+  let lastReason = '';
+
+  for (let round = 0; round < 2 && !finalPage; round++) {
+    // A) o e-mail trouxe codigo? cola direto na tela de login
+    if (current.code && await otpKind(page)) {
+      const entered = await enterCode(page, current.code, onStep);
+      if (entered) {
+        onStep('codigo enviado — aguardando o Claude verificar');
+        const res = await waitCodeResult(page, 30000, sleepFn);
+        if (res.ok) { finalPage = page; break; }
+        onStep('codigo recusado' + (res.err ? ' (' + res.err + ')' : '') + (current.link ? ' — indo pelo link do e-mail' : ''));
+        lastReason = 'codigo recusado: ' + (res.err || 'sem resposta');
+      }
+    }
+
+    // B) abre o magic link em nova aba (mesmo contexto/cookies)
+    if (current.link) {
+      onStep('abrindo o link do e-mail (id ' + current.id + ') em nova aba');
+      let lp = null;
+      try {
+        lp = await openLinkTab(page, current.link, onStep, sleepFn);
+        const r = await handleLinkTab(lp, email, onStep, sleepFn);
+        if (r.loggedIn) {
+          onStep('link confirmou o login direto no Claude');
+          finalPage = lp;
+          break;
+        }
+        if (r.code || r.codeStep) {
+          const c = r.code || current.code || null;
+          onStep(r.code ? 'link exibiu o codigo ' + r.code + ' — vou colar na tela de login' : 'link caiu na tela de codigo');
+          let ok = false;
+          if (c && r.codeStep) {
+            // a propria aba do link ja esta no formulario de codigo
+            await enterCode(lp, c, onStep);
+            const res = await waitCodeResult(lp, 25000, sleepFn);
+            ok = res.ok;
+            if (!ok) lastReason = 'codigo no link recusado: ' + (res.err || 'sem resposta');
+          }
+          if (!ok && c) {
+            // cola o codigo na aba original do /login
+            let target = page;
+            if (!(await loginState(page)) || !(await otpKind(page))) {
+              // a aba original pode ter sido fechada/redirecionada; usa a propria aba do link
+              target = lp;
+            }
+            if (await otpKind(target)) {
+              await enterCode(target, c, onStep);
+              const res = await waitCodeResult(target, 30000, sleepFn);
+              ok = res.ok;
+              if (!ok) lastReason = 'codigo recusado: ' + (res.err || 'sem resposta');
+            }
+            if (ok) { finalPage = target; break; }
+          }
+          if (lp && lp !== page && !lp.isClosed()) await lp.close().catch(() => {});
+        } else if (r.invalid) {
+          lastReason = 'link recusado/expirado';
+          onStep('link recusado ou expirado — vou pedir reenvio');
+          if (lp && !lp.isClosed()) await lp.close().catch(() => {});
+        } else {
+          lastReason = 'link nao concluiu a tempo';
+          onStep('link nao confirmou a tempo — tentando de novo');
+          if (lp && !lp.isClosed()) await lp.close().catch(() => {});
+        }
+      } catch (e) {
+        lastReason = String((e && e.message) || e).slice(0, 140);
+        onStep('erro no link: ' + lastReason);
+        if (lp && !lp.isClosed()) await lp.close().catch(() => {});
+      }
+    }
+
+    // C) fallback: abre o passo de codigo na tela de login e tenta o codigo do e-mail
+    if (!finalPage && current.code && await otpKind(page)) {
+      await enterCode(page, current.code, onStep);
+      const res = await waitCodeResult(page, 30000, sleepFn);
+      if (res.ok) { finalPage = page; break; }
+      lastReason = 'codigo recusado: ' + (res.err || 'sem resposta');
+    }
+
+    // D) sem sucesso: pede reenvio na tela de login e busca um e-mail mais novo
+    if (!finalPage && round === 0) {
+      const newer = await resendAndWait(page, email, current.id, inboxUrl, onStep, sleepFn);
+      if (newer) { current = newer; onStep('novo e-mail recebido (id ' + newer.id + ')'); continue; }
+      if (!lastReason) lastReason = 'sem resposta do Claude';
+    }
+  }
+
+  if (!finalPage) {
+    if (lastReason === 'link recusado/expirado' || /expirado|recusado/i.test(lastReason)) {
+      // ultima chance: se ha codigo no e-mail atual, tenta colar
+      if (current.code && await otpKind(page)) {
+        await enterCode(page, current.code, onStep);
+        const res = await waitCodeResult(page, 25000, sleepFn);
+        if (res.ok) finalPage = page;
+      }
+    }
+  }
+  if (!finalPage) throw new Error('login nao concluiu: ' + (lastReason || 'link/codigo sem resposta'));
+
+  // aceita tudo (termos, cookies, onboarding) ate cair em /chat
+  onStep('aceitando tudo ate entrar no Claude');
+  const inChat = await acceptAll(finalPage, email, { timeoutMs: opts.acceptTimeoutMs || 150000, onStep, sleepFn });
+
+  let o = null;
+  for (let i = 0; i < 15 && !o; i++) {
+    o = await org(finalPage).catch(() => null);
+    if (!o) await sleepFn(2000);
+  }
+  if (!o && !inChat) {
+    const snippet = await finalPage.evaluate(() => (document.body?.innerText || '').slice(0, 200)).catch(() => '');
+    onStep('aviso: org nao apareceu (pagina: ' + String(snippet).replace(/\s+/g, ' ').trim().slice(0, 90) + ')');
+  }
+  return { ok: !!o, org: o, linkId: current.id, code: current.code || null };
 }
 
 export async function login(page, account, opts = {}) {
@@ -221,44 +524,57 @@ export async function login(page, account, opts = {}) {
   onStep('abrindo /login');
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
   await gotoClaude(page, '/login', onStep);
+  // aceita banner de cookies logo de cara (nao atrapalha cliques)
+  await page.evaluate(() => {
+    const els = [...document.querySelectorAll('button')];
+    const b = els.find(x => /aceitar todos os cookies|accept all cookies/i.test((x.textContent || '').trim()));
+    if (b) b.click();
+  }).catch(() => {});
   const inp = page.locator('input[type=email], input[name=email], input[autocomplete=email]').first();
   await inp.waitFor({ timeout: 30000 }); await inp.fill(email);
   onStep('digitando o e-mail');
   await page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first().click();
   onStep('enviando o e-mail de login (hCaptcha invisivel)');
 
-  // espera confirmacao OU captcha OU tela de codigo
+  // espera confirmacao OU captcha
   await page.waitForFunction(
-    () => /Confira seu e-mail/i.test(document.body.innerText || '') || !!document.querySelector('iframe[src*="hcaptcha"], .h-captcha'),
+    () => /Confira seu e-mail|We sent/i.test(document.body.innerText || '') || !!document.querySelector('[data-step="sent"][data-active], [data-step="code"][data-active]') || !!document.querySelector('iframe[src*="hcaptcha"], .h-captcha'),
     { timeout: 30000 }
   ).catch(() => {});
 
   // captcha: com servico configurado resolve automatico; senao espera o humano (ou passa sozinho se invisivel)
-  const cap = await resolveCaptcha(page, { log: (m) => onStep(m.trim()) });
+  const cap = await resolveCaptcha(page, { log: (m) => onStep(m.trim()), timeoutMs: opts.captchaTimeoutMs || 5 * 60 * 1000 });
   if (cap.how === 'auto') onStep('captcha resolvido automaticamente');
   else if (cap.how === 'human') onStep('captcha resolvido pelo humano');
-  else if (cap.how === 'human-timeout') throw new Error('captcha nao resolvido a tempo');
+  if (!cap.ok) throw new Error('captcha nao resolvido a tempo (' + (cap.how || 'timeout') + ') — resolva na janela ou configure o servico: node bin/m-todo.js captcha set --provider X --key Y');
 
-  // espera "Confira seu e-mail" OU campo de codigo
-  const ready = await page.waitForFunction(
-    () => /Confira seu e-mail/i.test(document.body.innerText || '') || !!document.querySelector('input[autocomplete="one-time-code"], input[inputmode="numeric"], input[maxlength="6"]'),
-    { timeout: 180000 }
-  ).then(() => true).catch(() => false);
+  // espera "Confira seu e-mail" (data-step sent/code ativo) — e aborta cedo em erro de e-mail invalido
+  const t0 = Date.now();
+  let ready = false;
+  while (Date.now() - t0 < 180000) {
+    const st = await loginState(page);
+    if (st) {
+      if (st.step === 'sent' || st.step === 'code' || st.hasCodeInput || /Confira seu e-mail|We sent|Enviamos/i.test(st.body) || st.path !== '/login') { ready = true; break; }
+      if (/n\u00e3o parece estar correto|doesn.t look right|invalid email|e-mail inv[a\u00e1]lido/i.test(st.body)) throw new Error('e-mail recusado pelo Claude: ' + st.body.slice(0, 120));
+      if (st.err) throw new Error('erro na tela de login: ' + st.err);
+    }
+    await sleepFn(400);
+  }
   if (!ready) {
     const snippet = await page.evaluate(() => (document.body?.innerText || '').slice(0, 240)).catch(() => '');
     throw new Error('tela "Confira seu e-mail" nao apareceu (a pagina diz: ' + String(snippet).replace(/\s+/g, ' ').trim().slice(0, 120) + ')');
   }
+  onStep('tela "Confira seu e-mail" aberta');
 
   // pega o e-mail mais novo do Claude no inbox (link e/ou codigo)
   let mail = null;
   let waitMs = 1500;
-  for (let i = 0; i < 14 && !mail; i++) {
+  for (let i = 0; i < 16 && !mail; i++) {
     mail = await newestMessage(email, opts.inboxUrl).catch(() => null);
     if (!mail) await sleepFn(waitMs);
     waitMs = Math.min(Math.round(waitMs * 1.6), 8000);
   }
   if (!mail && opts.latestMagicLink) {
-    // fallback: worker antigo so com link
     for (let i = 0; i < 6 && !mail; i++) {
       const m = await opts.latestMagicLink(email).catch(() => null);
       if (m) mail = { id: m.id, link: m.link, links: [m.link], code: m.code || null };
@@ -268,84 +584,5 @@ export async function login(page, account, opts = {}) {
   if (!mail) throw new Error('sem e-mail do Claude no inbox (link/codigo)');
   onStep('e-mail do Claude recebido (id ' + mail.id + ')' + (mail.code ? ' · codigo ' + mail.code : '') + (mail.link ? ' · link capturado' : ''));
 
-  let enteredCode = false;
-  const kind = await otpKind(page);
-  if (mail.code && kind) {
-    enteredCode = await enterCode(page, mail.code, onStep);
-    if (enteredCode) onStep('codigo enviado — aguardando entrar');
-  }
-  if (!enteredCode && mail.link) {
-    onStep('abrindo o link mais novo (id ' + mail.id + ')');
-    let opened = false;
-    for (let attempt = 0; attempt < 3 && !opened; attempt++) {
-      try {
-        await page.goto(mail.link, { waitUntil: 'domcontentloaded' });
-        opened = true;
-      } catch (e) {
-        const msg = String((e && e.message) || e);
-        if (/ERR_BLOCKED_BY_RESPONSE|net::ERR_/i.test(msg)) {
-          onStep('bloqueio ao abrir o link (' + msg.split(/\s/)[0].slice(0, 50) + ') — tentando de novo');
-          await page.goto('about:blank').catch(() => {});
-          await sleepFn(1500 + attempt * 1500);
-          continue;
-        }
-        throw e;
-      }
-    }
-    if (!opened) throw new Error('nao abriu o link de login (ERR_BLOCKED_BY_RESPONSE?)');
-  } else if (!enteredCode) {
-    throw new Error('e-mail do Claude sem link nem codigo utilizavel');
-  }
-
-  // se abriu o link e a pagina pedir codigo (ex.: "Couldn't verify this link" -> "Log in with code"), tenta de novo
-  await sleepFn(1200);
-  if (await otpKind(page)) {
-    let m2 = mail;
-    if (!m2.code) { for (let i = 0; i < 6 && !(m2 && m2.code); i++) { await sleepFn(2000); m2 = await newestMessage(email, opts.inboxUrl).catch(() => null); if (m2 && !m2.code) m2 = m2; } }
-    if (m2 && m2.code) await enterCode(page, m2.code, onStep);
-  } else {
-    // pagina de recuperacao de link: clica "Log in with code" se existir
-    const rec = await page.evaluate(() => {
-      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-      const els = [...document.querySelectorAll('button,a,[role=button]')];
-      const el = els.find(x => vis(x) && /log in with code|entrar com c[oó]digo|usar c[oó]digo/i.test((x.textContent || '').trim()));
-      if (!el) return false;
-      el.click(); return true;
-    }).catch(() => false);
-    if (rec) {
-      onStep('tela pediu codigo — tentando entrar com codigo');
-      await sleepFn(1500);
-      // pode pedir o e-mail de novo
-      const em = page.locator('input[type=email], input[name=email]').first();
-      if (await em.count().catch(() => 0)) {
-        await em.fill(email).catch(() => {});
-        await page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email|Continuar|Continue/i }).first().click().catch(() => {});
-        await resolveCaptcha(page, { log: (m) => onStep(m.trim()) }).catch(() => {});
-        await sleepFn(2000);
-      }
-      let m2 = null;
-      for (let i = 0; i < 10 && !m2; i++) {
-        m2 = await newestMessage(email, opts.inboxUrl).catch(() => null);
-        if (m2 && !m2.code) m2 = null;
-        if (!m2) await sleepFn(2500);
-      }
-      if (m2 && await otpKind(page)) await enterCode(page, m2.code, onStep);
-    }
-  }
-
-  // aceita tudo (termos, cookies, onboarding) ate cair em /chat
-  onStep('aceitando tudo ate entrar no Claude');
-  const inChat = await acceptAll(page, email, { timeoutMs: 150000, onStep, sleepFn });
-
-  // a org pode demorar a aparecer depois do onboarding — espera ate 30s
-  let o = null;
-  for (let i = 0; i < 15 && !o; i++) {
-    o = await org(page).catch(() => null);
-    if (!o) await sleepFn(2000);
-  }
-  if (!o && !inChat) {
-    const snippet = await page.evaluate(() => (document.body?.innerText || '').slice(0, 200)).catch(() => '');
-    onStep('aviso: org nao apareceu (pagina: ' + String(snippet).replace(/\s+/g, ' ').trim().slice(0, 90) + ')');
-  }
-  return { ok: !!o, org: o, linkId: mail.id, code: mail.code || null };
+  return completeLogin(page, email, mail, { onStep, sleepFn, inboxUrl: opts.inboxUrl, acceptTimeoutMs: opts.acceptTimeoutMs });
 }
