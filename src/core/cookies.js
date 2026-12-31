@@ -88,26 +88,53 @@ export async function restoreCookies(context, id) {
  * limpa os cookies do claude.ai, injeta o cookie da conta alvo e recarrega /chat.
  * As conversas ficam no servidor de cada conta (historico preservado ao voltar).
  */
-export async function switchAccount(page, context, id, { log = () => {} } = {}) {
+export async function switchAccount(page, context, id, { log = () => {}, org: expectedOrg = null, attempts = 3 } = {}) {
   try {
-    await context.clearCookies().catch(() => {});
+    // 1) Limpa SO os cookies do claude.ai (nao mexe em outros dominios; evita "pagina aberta anteriormente")
+    const all = await context.cookies().catch(() => []);
+    const claudeCookies = (all || []).filter(c => /claude\.ai$/i.test(String(c.domain || '').replace(/^\./, '')));
+    if (claudeCookies.length) await context.clearCookies({ domain: 'claude.ai' }).catch(() => context.clearCookies().catch(() => {}));
+    // 2) Injeta o cookie da conta alvo
     const n = await restoreCookies(context, id);
     if (!n) { log('  troca: conta ' + id + ' sem cookie salvo'); return { ok: false, reason: 'sem cookie' }; }
-    await page.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
-    let org = null;
-    for (let i = 0; i < 4 && !org; i++) {
-      org = await page.evaluate(async () => {
-        try {
-          const r = await fetch('/api/organizations', { credentials: 'include' });
-          if (!r.ok) return null;
-          const j = await r.json();
-          return (j && j[0] && j[0].uuid) || null;
-        } catch { return null; }
-      }).catch(() => null);
-      if (!org) await new Promise(r => setTimeout(r, 800));
+    // 3) Navega e confere a org — se nao bater em 1a, tenta de novo (aba antiga nao atrapalha mais)
+    let lastReason = '';
+    for (let a = 0; a < attempts; a++) {
+      try {
+        await page.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+      } catch {}
+      let org = null;
+      for (let i = 0; i < 4 && !org; i++) {
+        org = await page.evaluate(async () => {
+          try {
+            const r = await fetch('/api/organizations', { credentials: 'include' });
+            if (!r.ok) return { s: r.status, org: null };
+            const j = await r.json();
+            return { s: r.status, org: (j && j[0] && j[0].uuid) || null };
+          } catch (e) { return { s: 0, org: null }; }
+        }).catch(() => null);
+        if (org && org.org) break;
+        await new Promise(r => setTimeout(r, 800));
+      }
+      if (org && org.org) {
+        const got = org.org;
+        if (expectedOrg && got !== expectedOrg) { lastReason = 'org diferente (' + got.slice(0, 8) + ' != ' + expectedOrg.slice(0, 8) + ')'; continue; }
+        return { ok: true, org: got, via: 'cookie', attempts: a + 1 };
+      }
+      lastReason = 'sem org (' + ((org && org.s) || 0) + ')';
     }
-    if (org) return { ok: true, org, via: 'cookie' };
-    return { ok: false, reason: 'cookie expirado' };
+    // fallback: se a pagina Antiga estava aberta, limpa e recomeca do zero (uma vez)
+    await context.clearCookies().catch(() => {});
+    const n2 = await restoreCookies(context, id);
+    if (n2) {
+      await page.goto('https://claude.ai/new', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+      await new Promise(r => setTimeout(r, 1500));
+      const org = await page.evaluate(async () => {
+        try { const r = await fetch('/api/organizations', { credentials: 'include' }); if (!r.ok) return null; const j = await r.json(); return (j && j[0] && j[0].uuid) || null; } catch { return null; }
+      }).catch(() => null);
+      if (org && (!expectedOrg || org === expectedOrg)) return { ok: true, org, via: 'cookie-reset' };
+    }
+    return { ok: false, reason: lastReason || 'cookie expirado' };
   } catch (e) {
     return { ok: false, reason: String((e && e.message) || e).slice(0, 120) };
   }
