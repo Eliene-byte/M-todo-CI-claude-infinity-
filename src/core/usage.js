@@ -81,7 +81,12 @@ export async function apiExhausted(page, org) {
       }, u);
       if (!r) continue;
       if (r.s === 429 || r.s === 402) return { hit: true, via: 'http ' + r.s, url: u };
-      if (r.s === 403) return { hit: true, via: 'http 403', url: u };
+      // 403 sozinho e' bloqueio/Cloudflare, NAO limite de uso — so conta como esgotado se o corpo falar de limite
+      if (r.s === 403) {
+        const hit = matchExhaustText(r.t || '');
+        if (hit) return { hit: true, via: 'http 403+limite', url: u, sample: hit.slice(0, 120) };
+        continue;
+      }
       if (r.s === 200 && r.t) {
         try {
           const j = JSON.parse(r.t);
@@ -109,7 +114,13 @@ export function attachUsageWatcher(page) {
         if (!u.includes('/api/')) return;
         const s = r.status();
         if (s === 429 || s === 402) { watcher.hits.push({ t: Date.now(), s, url: u.replace('https://claude.ai', '').slice(0, 120), via: 'http ' + s }); return; }
-        if (s === 403 && /completion|chat|usage|limit|organizations/.test(u)) { watcher.hits.push({ t: Date.now(), s, url: u.replace('https://claude.ai', '').slice(0, 120), via: 'http 403' }); return; }
+        if (s === 403) {
+          // 403 sozinho = bloqueio/Cloudflare; so marca esgotado se o corpo disser limite/uso
+          let t = ''; try { t = await r.text(); } catch {}
+          const hit = matchExhaustText(t);
+          if (hit) watcher.hits.push({ t: Date.now(), s, url: u.replace('https://claude.ai', '').slice(0, 120), via: 'http 403+limite', sample: hit.slice(0, 160) });
+          return;
+        }
         if (s >= 200 && s < 300) {
           let t = ''; try { t = await r.text(); } catch { return; }
           if (!t) return;
