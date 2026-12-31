@@ -1,25 +1,56 @@
-// src/core/pace.js — ritmo seguro (anti-ban) entre acoes de conta no Claude.
-// Rápido por conta, mas com teto real: nunca deixa fazer 100 contas em 30 min.
-// Teto padrao: 15 acoes/hora (maximo absoluto 20/h). Janela curta: no maximo ceil(cap/2) a cada 10 min.
-// Dentro do teto o fluxo e rapido (gap curto ~36s + jitter); ao bater o teto, espera a janela virar.
+// src/core/pace.js — ritmo anti-ban por IP com suporte a turbo multi-proxy.
+// Regras:
+//  - Sem proxies: teto real de 15/h padrao (maximo absoluto 20/h) — um IP so.
+//  - Com proxies (.m-todo/proxies.txt): cada IP tem seu proprio teto (padrao 12/h, max 15/h)
+//    e o teto global = N_proxies * cap_por_IP. Ex.: 6 proxies * 14 = 84/h (da pra 80/h).
+//  - Sempre: janela curta (metade do cap por IP a cada 10 min), espacamento minimo + jitter ±15%.
+//  - Cada evento guarda o bucket (indice do proxy) para o teto ser contado POR IP.
 // Config em .m-todo/pace.json · eventos em memoria+disco (poda > 2h).
 import fs from 'node:fs';
 import path from 'node:path';
+import { listProxies } from './proxies.js';
 
-export const HARD_MAX_PER_HOUR = 20;
+export const HARD_MAX_PER_HOUR = 20;        // teto sem proxy (1 IP)
 export const DEFAULT_PER_HOUR = 15;
+export const PER_IP_HARD_MAX = 15;          // teto por IP mesmo com proxies
+export const PER_IP_DEFAULT = 12;           // cap por IP implicito quando pede turbo
+export const ABSOLUTE_MAX_PER_HOUR = 7000;
 
 const HOME = () => path.join(process.cwd(), '.m-todo');
 const FILE = () => path.join(HOME(), 'pace.json');
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 
+function proxyCount() { return listProxies().length; }
+
+export function maxAllowedRate() {
+  const p = proxyCount();
+  if (!p) return HARD_MAX_PER_HOUR;
+  return Math.min(ABSOLUTE_MAX_PER_HOUR, p * PER_IP_HARD_MAX);
+}
+
+export function clampRate(n) {
+  const v = parseInt(n, 10);
+  if (!Number.isFinite(v) || v <= 0) return DEFAULT_PER_HOUR;
+  return Math.max(1, Math.min(maxAllowedRate(), v));
+}
+
+function normEvent(e, p) {
+  let b = Number.isInteger(e.bucket) ? e.bucket : 0;
+  if (p === 0) b = 0;
+  else if (b !== -1 && (b < 0 || b >= p)) b = 0;
+  return { t: e.t, kind: e.kind || '', bucket: b };
+}
+
 function read() {
+  const p = proxyCount();
   try {
     const j = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
-    return { hourlyCap: clampRate(j.hourlyCap), events: Array.isArray(j.events) ? j.events.filter(e => e && Number.isFinite(e.t)) : [] };
+    const cap = clampRate(j.hourlyCap || DEFAULT_PER_HOUR);
+    const events = (Array.isArray(j.events) ? j.events : []).filter(e => e && Number.isFinite(e.t)).map(e => normEvent(e, p));
+    return { hourlyCap: cap, requestedCap: Number.isFinite(j.requestedCap) ? j.requestedCap : cap, events };
   } catch {
-    return { hourlyCap: DEFAULT_PER_HOUR, events: [] };
+    return { hourlyCap: clampRate(DEFAULT_PER_HOUR), requestedCap: DEFAULT_PER_HOUR, events: [] };
   }
 }
 
@@ -27,56 +58,112 @@ function write(st) {
   try {
     fs.mkdirSync(HOME(), { recursive: true });
     const now = Date.now();
-    st.events = st.events.filter(e => now - e.t < 2 * HOUR).slice(-500);
+    st.events = st.events.filter(e => now - e.t < 2 * HOUR).slice(-5000);
     fs.writeFileSync(FILE(), JSON.stringify(st, null, 2));
   } catch {}
 }
 
-export function clampRate(n) {
-  const v = parseInt(n, 10);
-  if (!Number.isFinite(v) || v <= 0) return DEFAULT_PER_HOUR;
-  return Math.max(1, Math.min(HARD_MAX_PER_HOUR, v));
+// cap por bucket (IP) dado o cap global e a quantidade de proxies
+export function perIpCap(cap, p = proxyCount()) {
+  if (!p) return cap;
+  return Math.max(1, Math.min(PER_IP_HARD_MAX, Math.ceil(cap / p)));
+}
+
+function gapFor(bucketCap) {
+  // espacamento base por IP: 15% do intervalo medio, piso de 20s. Jitter aplicado na hora de esperar.
+  return Math.max(20 * 1000, Math.round((HOUR / Math.max(1, bucketCap)) * 0.15));
 }
 
 export function paceConfig() {
   const st = read();
-  return { hourlyCap: st.hourlyCap, maxAllowed: HARD_MAX_PER_HOUR, minGapMs: gapFor(st.hourlyCap), shortWindowCap: Math.max(2, Math.ceil(st.hourlyCap / 2)) };
+  const p = proxyCount();
+  const bic = perIpCap(st.hourlyCap, p);
+  return {
+    hourlyCap: st.hourlyCap,
+    maxAllowed: maxAllowedRate(),
+    mode: p ? 'turbo-proxies' : 'single-ip',
+    proxies: p,
+    perIpCap: bic,
+    perIpHardMax: PER_IP_HARD_MAX,
+    minGapMs: gapFor(bic),
+    shortWindowCap: Math.max(2, Math.ceil(bic / 2)),
+  };
 }
 
-function gapFor(cap) {
-  // espacamento base: 15% do intervalo medio, com piso de 20s. Jitter aplicado na hora de esperar.
-  return Math.max(20 * 1000, Math.round((HOUR / cap) * 0.15));
-}
-
-export function setRate(n) {
+export function setRate(n, { requestedRaw = null } = {}) {
   const raw = parseInt(n, 10);
+  const p = proxyCount();
+  const max = maxAllowedRate();
   const cap = clampRate(raw);
   const st = read();
   st.hourlyCap = cap;
+  st.requestedCap = Number.isFinite(raw) ? raw : cap;
   write(st);
-  return { ok: true, hourlyCap: cap, requested: Number.isFinite(raw) ? raw : null, clamped: Number.isFinite(raw) && raw > HARD_MAX_PER_HOUR ? 'teto anti-ban: maximo ' + HARD_MAX_PER_HOUR + '/h' : null };
+  let clamped = null;
+  if (Number.isFinite(raw) && raw > max) {
+    clamped = p
+      ? 'teto por IP ' + PER_IP_HARD_MAX + '/h x ' + p + ' proxies = ' + max + '/h (adicione mais proxies para subir)'
+      : 'sem proxies o teto anti-ban e ' + HARD_MAX_PER_HOUR + '/h — adicione proxies (m-todo proxies add) para chegar a 80/h';
+  }
+  return {
+    ok: true, hourlyCap: cap, requested: Number.isFinite(raw) ? raw : null, clamped,
+    maxAllowed: max, proxies: p, perIpCap: perIpCap(cap, p), mode: p ? 'turbo-proxies' : 'single-ip',
+    minGapMs: gapFor(perIpCap(cap, p)),
+  };
+}
+
+// espera (ms) para liberar o bucket informado
+function waitForBucket(st, cap, p, bucket, now, minGap) {
+  const bic = perIpCap(cap, p);
+  const shortCap = Math.max(2, Math.ceil(bic / 2));
+  const mine = st.events.filter(e => (p === 0 ? true : e.bucket === bucket)).filter(e => now - e.t < HOUR).sort((a, b) => a.t - b.t);
+  const inShort = mine.filter(e => now - e.t < 10 * MINUTE);
+  let wait = 0;
+  let why = '';
+  if (mine.length >= bic) {
+    wait = Math.max(wait, mine[mine.length - bic].t + HOUR - now + 1000);
+    why = 'teto de ' + bic + '/hora por IP atingido (aguardando janela de 1h)';
+  }
+  if (inShort.length >= shortCap) {
+    wait = Math.max(wait, inShort[inShort.length - shortCap].t + 10 * MINUTE - now + 1000);
+    why = 'janela curta: ' + shortCap + ' acoes a cada 10 min por IP';
+  }
+  const last = mine[mine.length - 1];
+  if (last) {
+    const base = Math.max(gapFor(bic), minGap || 0);
+    const jitter = 1 + (Math.random() * 0.3 - 0.15); // ±15%
+    const need = last.t + Math.round(base * jitter) - now;
+    if (need > wait) { wait = need; why = 'espacamento minimo entre contas'; }
+  }
+  return { wait: Math.max(0, wait), why };
 }
 
 export function paceStatus(now = Date.now()) {
   const st = read();
   const cap = st.hourlyCap;
-  const inHour = st.events.filter(e => now - e.t < HOUR).sort((a, b) => a.t - b.t);
-  const inShort = inHour.filter(e => now - e.t < 10 * MINUTE);
-  const shortCap = Math.max(2, Math.ceil(cap / 2));
-  let waitMs = 0;
-  if (inHour.length >= cap) waitMs = Math.max(waitMs, inHour[inHour.length - cap].t + HOUR - now);
-  if (inShort.length >= shortCap) waitMs = Math.max(waitMs, inShort[inShort.length - shortCap].t + 10 * MINUTE - now);
-  const last = inHour[inHour.length - 1];
-  if (last) waitMs = Math.max(waitMs, last.t + gapFor(cap) - now);
+  const p = proxyCount();
+  const bic = perIpCap(cap, p);
+  const buckets = p > 0 ? Array.from({ length: p }, (_, i) => i) : [0];
+  const usage = buckets.map(b => {
+    const mine = st.events.filter(e => (p === 0 ? true : e.bucket === b) && now - e.t < HOUR);
+    return { bucket: b, usedLastHour: mine.length, remaining: Math.max(0, bic - mine.length), nextSlotInSec: Math.ceil(waitForBucket(st, cap, p, b, now, 0).wait / 1000) };
+  });
+  const best = usage.slice().sort((a, b) => a.nextSlotInSec - b.nextSlotInSec || a.usedLastHour - b.usedLastHour)[0] || { nextSlotInSec: 0 };
+  const nextMs = Math.max(0, (best.nextSlotInSec || 0) * 1000);
+  const inHour = st.events.filter(e => now - e.t < HOUR);
   return {
     hourlyCap: cap,
-    maxAllowed: HARD_MAX_PER_HOUR,
+    maxAllowed: maxAllowedRate(),
+    mode: p ? 'turbo-proxies' : 'single-ip',
+    proxies: p,
+    perIpCap: bic,
     usedLastHour: inHour.length,
-    usedLast10Min: inShort.length,
-    shortWindowCap: shortCap,
+    usedLast10Min: inHour.filter(e => now - e.t < 10 * MINUTE).length,
+    shortWindowCap: Math.max(2, Math.ceil(bic / 2)),
     remainingThisHour: Math.max(0, cap - inHour.length),
-    nextSlotInMs: Math.max(0, Math.round(waitMs)),
-    nextSlotInSec: Math.max(0, Math.round(waitMs / 1000)),
+    nextSlotInMs: Math.round(nextMs),
+    nextSlotInSec: Math.ceil(nextMs / 1000),
+    buckets: usage,
   };
 }
 
@@ -88,42 +175,40 @@ let chain = Promise.resolve();
 /**
  * Espera ate haver vaga no ritmo seguro e RESERVA a vaga (registra o evento no momento da liberacao).
  * kind: 'gen' (disparo de magic link) | 'login' (entrada/ativacao) — ambos contam no mesmo teto.
+ * bucket: indice do proxy/IP (null = escolhe o IP com vaga mais cedo).
+ * @returns {Promise<{bucket:number, at:number}>}
  */
-export function paceWait(kind = 'gen', { log = () => {}, minGap = null } = {}) {
+export function paceWait(kind = 'gen', { log = () => {}, minGap = null, bucket = null } = {}) {
   const run = async () => {
     let lastLogged = 0;
     for (;;) {
       const st = read();
+      const p = proxyCount();
       const cap = st.hourlyCap;
       const now = Date.now();
-      const inHour = st.events.filter(e => now - e.t < HOUR).sort((a, b) => a.t - b.t);
-      const inShort = inHour.filter(e => now - e.t < 10 * MINUTE);
-      const shortCap = Math.max(2, Math.ceil(cap / 2));
-      let wait = 0;
-      let why = '';
-      if (inHour.length >= cap) {
-        wait = Math.max(wait, inHour[inHour.length - cap].t + HOUR - now + 1000);
-        why = 'teto de ' + cap + '/hora atingido (aguardando janela de 1h)';
-      }
-      if (inShort.length >= shortCap) {
-        wait = Math.max(wait, inShort[inShort.length - shortCap].t + 10 * MINUTE - now + 1000);
-        why = 'janela curta: ' + shortCap + ' acoes a cada 10 min';
-      }
-      const last = inHour[inHour.length - 1];
-      if (last) {
-        const base = Math.max(gapFor(cap), minGap || 0);
-        const jitter = 1 + (Math.random() * 0.3 - 0.15); // ±15%
-        const need = last.t + Math.round(base * jitter) - now;
-        if (need > wait) { wait = need; why = 'espacamento minimo entre contas'; }
-      }
+      const candidates = p > 0 ? Array.from({ length: p }, (_, i) => i) : [0];
+      let chosen = null;
+      if (Number.isInteger(bucket)) {
+        chosen = bucket;
+        if (p > 0 && chosen !== -1) chosen = ((chosen % p) + p) % p;
+        if (p === 0) chosen = 0;
+      } else if (p > 0) {
+        let bestW = Infinity, bestUsed = Infinity;
+        for (const b of candidates) {
+          const w = waitForBucket(st, cap, p, b, now, minGap).wait;
+          const used = st.events.filter(e => e.bucket === b && now - e.t < HOUR).length;
+          if (w < bestW - 500 || (Math.abs(w - bestW) <= 500 && used < bestUsed)) { bestW = w; bestUsed = used; chosen = b; }
+        }
+      } else chosen = 0;
+      const { wait, why } = waitForBucket(st, cap, p, chosen, now, minGap);
       if (wait <= 0) {
-        st.events.push({ t: Date.now(), kind });
+        st.events.push({ t: Date.now(), kind, bucket: chosen });
         write(st);
-        return 0;
+        return { bucket: chosen, at: Date.now() };
       }
       if (why && Date.now() - lastLogged > 20000) {
         lastLogged = Date.now();
-        log('  ⏳ ritmo anti-ban: ' + why + ' — proxima conta em ' + Math.ceil(wait / 1000) + 's (' + kind + ')');
+        log('  ⏳ ritmo anti-ban: ' + why + ' — proxima conta em ' + Math.ceil(wait / 1000) + 's (' + kind + (p > 0 ? ' · ip#' + chosen : '') + ')');
       }
       await sleep(Math.min(wait, 5000));
     }
@@ -134,9 +219,9 @@ export function paceWait(kind = 'gen', { log = () => {}, minGap = null } = {}) {
 }
 
 // registra uma acao manual (ex.: login avulso sem passar por paceWait)
-export function paceRecord(kind = 'manual') {
+export function paceRecord(kind = 'manual', bucket = 0) {
   const st = read();
-  st.events.push({ t: Date.now(), kind });
+  st.events.push({ t: Date.now(), kind, bucket: Number.isInteger(bucket) ? bucket : 0 });
   write(st);
   return paceStatus();
 }
