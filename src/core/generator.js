@@ -1,10 +1,35 @@
 // src/core/generator.js — gerador de contas dinâmico (nao depende de lista fixa)
 // Gera email no inboxzu, dispara o magic link pelo browser, captura o link
 // e devolve { email, magicLink }. O chamador roda com Playwright (captcha nao e mais exigido).
+import path from 'node:path';
 import { Pool } from './pool.js';
 import { gotoClaude } from '../connectors/claude.js';
 import { newestMessage } from './inbox.js';
 import { paceWait } from './pace.js';
+import { listProxies } from './proxies.js';
+import { launchPersistent } from './antidetect.js';
+
+// criar um contexto headless por bucket/IP (proxy) para a geracao — reaproveita o mesmo browser por IP
+export function makeGenLauncher({ root = process.cwd(), headless = true, log = () => {} } = {}) {
+  const proxies = listProxies();
+  const ctxs = new Map();
+  const launch = async (bucket) => {
+    const b = Number.isInteger(bucket) && bucket >= 0 && bucket < proxies.length ? bucket : 0;
+    if (ctxs.has(b)) return ctxs.get(b);
+    const dir = path.join(root, '.m-todo', 'profiles', proxies.length ? 'gen-p' + b : 'gen');
+    const launched = await launchPersistent(dir, { headless, proxy: proxies[b] || null, log });
+    const ctx = launched.context;
+    const page = ctx.pages()[0] || await ctx.newPage();
+    const item = { ctx, page, bucket: b };
+    ctxs.set(b, item);
+    return item;
+  };
+  const closeAll = async () => {
+    for (const { ctx } of [...ctxs.values()]) { try { await ctx.close(); } catch {} }
+    ctxs.clear();
+  };
+  return { launch, closeAll, proxies: proxies.length };
+}
 
 const INBOX = 'https://inboxzu.com/mail';
 const NAMES = 'https://inboxzu.com/assets/js/names.js?v=1795804434';
@@ -79,7 +104,7 @@ export async function sendMagicLink(page, email, log) {
  * (preenchendo slot vazio primeiro). Captcha nao e mais exigido; se aparecer, e tratado sem travar.
  * Erro numa conta nao derruba o lote: registra, tenta de novo, respeita o teto de tentativas.
  */
-export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3, pace = true } = {}) {
+export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3, pace = true, launchPage = null } = {}) {
   const want = Math.max(1, Math.min(7000, parseInt(target, 10) || 1));
   const pool = addToPool ? new Pool() : null;
   const count = () => (pool ? pool.readyCount('claude') : out.length);
@@ -96,14 +121,18 @@ export async function createAccounts(page, target, { addToPool = true, log = con
     const n = count() + 1;
     const tag = '[' + n + '/' + want + ']';
     try {
-      // ritmo anti-ban antes de cada disparo (teto por hora + espacamento com jitter)
-      if (pace) await paceWait('gen', { log: (m) => log && log(m) });
+      // ritmo anti-ban antes de cada disparo (teto por hora POR IP + espacamento com jitter)
+      // com proxies: escolhe o IP com vaga mais cedo e dispara pelo browser daquele proxy
+      let slot = { bucket: 0 };
+      if (pace) slot = await paceWait('gen', { log: (m) => log && log(m) });
+      let pg = page;
+      if (launchPage) pg = (await launchPage(slot.bucket)).page;
       const email = await newEmail();
       let magic = null;
       let lastErr = null;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          await sendMagicLink(page, email, (m) => log && log(m));
+          await sendMagicLink(pg, email, (m) => log && log(m));
           // Claude nao exige mais captcha - segue direto para pegar o e-mail
         } catch (e) { lastErr = e; }
         let wait = 700;
@@ -120,7 +149,7 @@ export async function createAccounts(page, target, { addToPool = true, log = con
         continue;
       }
       if (pool) {
-        try { pool.add({ provider: 'claude', email, magicLink: magic.link || null, code: magic.code || null }); }
+        try { pool.add({ provider: 'claude', email, magicLink: magic.link || null, code: magic.code || null, proxyBucket: slot.bucket }); }
         catch (e) { log('  ! ' + tag + ' ' + email + ' ignorado: ' + String((e && e.message) || e).slice(0, 80)); continue; }
       }
       const got = magic.link ? magic.link.slice(0, 42) + '…' : ('codigo ' + magic.code);
