@@ -48,7 +48,22 @@ export class Pool {
   get(id) { return this.state.accounts.find(a => a.id === id) || null; }
   readyCount(provider = 'claude') { return this.state.accounts.filter(a => a.provider === provider && a.email).length; }
   emptySlots(provider = 'claude') { return this.state.accounts.filter(a => a.provider === provider && !a.email && a.slot).length; }
-  markFailed(id) { for (const a of this.state.accounts) if (a.id === id) { a.active = false; a.failedAt = new Date().toISOString(); } save(this.state); return this.get(id); }
+  markFailed(id, { soft = false, reason = '' } = {}) {
+    const now = Date.now();
+    for (const a of this.state.accounts) {
+      if (a.id !== id) continue;
+      a.active = false;
+      // transitório (rede/timeout/contexto): guarda o motivo e marca fallCount; NÃO fecha a conta de vez
+      a.failedAt = new Date().toISOString();
+      a.lastFailReason = String(reason || '').slice(0, 200);
+      a.failCount = (a.failCount || 0) + 1;
+      if (soft) { a.lastSoftFailAt = new Date(now).toISOString(); }
+      // 3 falhas seguidas (em 1h) -> a conta fica fora da rotacao por 15 min (não perde o cookie)
+      if (a.failCount >= 3) { a.exhausted = a.exhausted || false; a.coolUntil = new Date(now + 15 * 60 * 1000).toISOString(); a.failCount = 0; }
+    }
+    save(this.state); return this.get(id);
+  }
+  markOk(id) { const a = this.get(id); if (a) { a.failCount = 0; a.coolUntil = null; a.lastFailReason = null; save(this.state); } return a; }
   /** Marca a conta como ESGOTADA (limite de uso do Claude). Ela sai da rotacao; volta apos `until` (ou manual). */
   markExhausted(id, reason = 'limite', cooldownMs = DEFAULT_EXHAUST_COOLDOWN_MS) {
     const until = new Date(Date.now() + cooldownMs).toISOString();
@@ -58,7 +73,9 @@ export class Pool {
   /** Contas disponiveis para uso (nao esgotadas/em cooldown). */
   available(provider = 'claude') {
     const now = Date.now();
-    return this.state.accounts.filter(a => a.provider === provider && a.email && (!a.exhausted || (a.exhaustedUntil && Date.parse(a.exhaustedUntil) <= now)));
+    return this.state.accounts.filter(a => a.provider === provider && a.email
+      && (!a.exhausted || (a.exhaustedUntil && Date.parse(a.exhaustedUntil) <= now))
+      && !(a.coolUntil && Date.parse(a.coolUntil) > now));
   }
   /** Contas esgotadas (aguardando esfriar). */
   exhaustedAccounts(provider = 'claude') {
