@@ -580,6 +580,7 @@ export async function completeLogin(page, email, mail, opts = {}) {
       const res = await waitCodeResult(page, 30000, sleepFn);
       if (res.ok) { finalPage = page; break; }
       lastReason = 'codigo recusado: ' + (res.err || 'sem resposta');
+      onStep('codigo recusado' + (res.err ? ' (' + res.err + ')' : ''));
     }
 
     // D) sem sucesso: pede reenvio na tela de login e busca um e-mail mais novo
@@ -618,7 +619,7 @@ export async function completeLogin(page, email, mail, opts = {}) {
     if (isChat(cur)) {
       await sleepFn(fast(1200));
       const cur2 = await finalPage.evaluate(() => location.pathname).catch(() => '');
-      if (isChat(cur2)) { if (!o) o = await org(finalPage).catch(() => null); if (o) break; }
+      if (isChat(cur2)) { if (!o) o = await org(finalPage).catch(() => null); break; }
     }
     onStep('onboarding pendente (' + (cur || '?') + ') - concluindo...');
     await acceptAll(finalPage, email, { timeoutMs: 30000, onStep, sleepFn, name: displayName });
@@ -626,7 +627,12 @@ export async function completeLogin(page, email, mail, opts = {}) {
     if (!o) o = await org(finalPage).catch(() => null);
   }
   if (!o) {
-    await finalPage.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    const curNow = await finalPage.evaluate(() => location.pathname).catch(() => '');
+    if (!/^\/(chat|new)/.test(curNow)) {
+      let chatUrl = 'https://claude.ai/chat';
+      try { const u = new URL(finalPage.url()); chatUrl = u.origin + '/chat'; } catch {}
+      await finalPage.goto(chatUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    }
     for (let i = 0; i < 6 && !o; i++) { o = await org(finalPage).catch(() => null); if (!o) await sleepFn(1000); }
   }
   if (!o && !inChat) {
@@ -649,7 +655,9 @@ export async function completeLogin(page, email, mail, opts = {}) {
   // se o login terminou em outra aba (magic link), deixa a pagina ORIGINAL do chamador logada em /chat
   if (finalPage && finalPage !== page) {
     try {
-      await page.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+      let chatUrl = 'https://claude.ai/chat';
+      try { const u = new URL(finalPage.url()); chatUrl = u.origin + '/chat'; } catch {}
+      await page.goto(chatUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
       await sleepFn(fast(700));
       if (!finalPage.isClosed()) await finalPage.close().catch(() => {});
     } catch {}
