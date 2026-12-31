@@ -44,11 +44,11 @@ function usage() {
   console.log('  daemon [status|start [--target N] [--interval MIN] [--headless]|install [--autostart] [--task]|uninstall|stop|log|run]  modo continuo em segundo plano (so inicia agora; --autostart p/ iniciar com o Windows)');
   console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, camoucat, pool');
   console.log('  serve [--port 4173]');
-  console.log('  gen N [--rate H] [--headless]          gera N contas novas (1-7000) no pool — janela VISIVEL em tempo real por padrao (--headless = segundo plano)');
-  console.log('  auto [--parallel 1] [--gen N] [--rate H] [--headless]  faz tudo: gera (janela visivel em tempo real; --headless = segundo plano) e ativa no navegador que troca de conta sem fechar abas [--exit p/ fechar ao terminar]');
+  console.log('  gen N [--rate H] [--headless]          gera N contas NOVAS (1-7000) numa onda nova — contas antigas NAO contam — janela VISIVEL em tempo real (--headless = segundo plano)');
+  console.log('  auto [--parallel 1] [--gen N] [--rate H] [--headless] [--reuse]  cria N contas NOVAS (onda nova) e ativa so elas no navegador que troca de conta sem fechar abas [--exit p/ fechar ao terminar]');
   console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 15, max 20 sem proxy)');
   console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
-  console.log('  loop [--parallel 1] [--target N] [--once] [--headless]  roteador infinito: esgotou a conta -> proxima; esgotou todas -> cria mais e volta');
+  console.log('  loop [--parallel 1] [--target N] [--once] [--headless]  roteador por ONDA: esgotou a conta -> proxima; onda esgotou -> cria onda nova com N contas novas');
   console.log('  max [N]                                poe o ritmo no maximo de contas por minuto (N/min, limitado ao teto por IP = N*15/h)');
   console.log('  domains [add|clear]                    dominios de e-mail: 4 do inboxzu (principal) + extras que voce adicionar');
   console.log('  proxies [status|add --file F|add linha...|geo|clear]  pool de proxies por conta/IP (http/socks5) — base do turbo 80/h');
@@ -179,6 +179,8 @@ async function main() {
       out({
         accounts: accs, cursor: s.cursor || 0, conversation: s.conversation || null,
         events: (s.events || []).slice(-10), owner: s.owner || null, target: s.target || null,
+        wave: s.wave || null,
+        onda: s.wave ? { id: s.wave.id, alvo: s.wave.target, criadas: accs.filter(a => a.provider === 'claude' && a.email && a.waveId === s.wave.id).length } : null,
         resumo: {
           total: claudeAccs.length,
           ativas: claudeAccs.filter(a => a.active).length,
@@ -261,7 +263,8 @@ async function main() {
       // com proxies: um browser por IP (bucket) para o teto ser por IP mesmo.
       const gen = makeGenLauncher({ headless: has('headless'), log: (m) => console.log('  ' + m) });
       try {
-        const res = await createAccounts(null, n, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch });
+        // onda nova: cria exatamente N contas NOVAS; contas antigas do pool nao entram na conta
+        const res = await createAccounts(null, n, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch, newWave: true });
         out(res);
       } catch (e) {
         console.error('gen falhou: ' + String(e.message || e));
@@ -278,31 +281,48 @@ async function main() {
         if (wz.status !== 0) { console.error('wizard nao concluiu (codigo ' + wz.status + ') — nada foi gerado'); console.error('  rode de novo: node bin\\m-todo.js auto'); return; }
         s = load();
       }
-      // gera contas dinamicamente ate o ALVO do pool (--gen N ou state.target do wizard/setup)
+      // ONDA NOVA: cria exatamente N contas NOVAS (contas antigas nao contam) e ativa so essa onda.
+      // --reuse: comportamento antigo (conta as antigas e so gera o que falta).
       const genArg = flag('gen');
       const want = Math.max(1, Math.min(7000, parseInt(genArg || s.target || s.total || '20', 10) || 20));
+      const reuse = has('reuse');
       const have = (s.accounts || []).filter(a => a.provider === 'claude' && a.email).length;
-      if (have < want) {
-        out({ step: 'gen', target: want, have, faltam: want - have, reason: 'enchendo o pool ate o alvo escolhido' });
+      let waveId = null;
+      if (reuse) {
+        if (have < want) {
+          out({ step: 'gen', target: want, have, faltam: want - have, reason: '(--reuse) enchendo o pool ate o alvo escolhido' });
+          s.target = want; save(s);
+          const gen = makeGenLauncher({ headless: has('headless'), log: (m) => console.log('  ' + m) });
+          try {
+            await createAccounts(null, want, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch });
+          } catch (e) {
+            console.error('auto: geracao falhou: ' + String((e && e.message) || e));
+          } finally {
+            await gen.closeAll().catch(() => {});
+          }
+          s = load(); s.target = want; save(s);
+        } else {
+          out({ step: 'gen', target: want, have, reason: '(--reuse) pool ja esta no alvo — pulando geracao' });
+        }
+      } else {
+        out({ step: 'gen', target: want, reason: 'criando ' + want + ' conta(s) NOVA(S) numa onda nova — contas antigas nao contam' });
         s.target = want; save(s);
         const gen = makeGenLauncher({ headless: has('headless'), log: (m) => console.log('  ' + m) });
         try {
           // geracao com janela visivel (tempo real) por padrao; --headless = segundo plano; um browser por IP quando ha proxies
-          await createAccounts(null, want, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch });
+          await createAccounts(null, want, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: gen.launch, newWave: true });
         } catch (e) {
           console.error('auto: geracao falhou: ' + String((e && e.message) || e));
         } finally {
           await gen.closeAll().catch(() => {});
         }
-        s = load();
-        s.target = want; save(s);
-      } else {
-        out({ step: 'gen', target: want, have, reason: 'pool ja esta no alvo — pulando geracao' });
+        s = load(); s.target = want; save(s);
+        waveId = (s.wave && s.wave.id) || null;
       }
       let r = [];
       try {
         // navegador unico visivel: troca de conta por cookie dentro dele, sem fechar aba
-        r = await runPool('claude', Number(flag('parallel') || 1), { keepOpenOnFail: true, caveman: !has('no-caveman') });
+        r = await runPool('claude', Number(flag('parallel') || 1), { keepOpenOnFail: true, caveman: !has('no-caveman'), ...(waveId ? { waveId } : {}) });
       } catch (e) {
         console.error('auto: rotacao falhou: ' + String((e && e.message) || e));
       }
