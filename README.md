@@ -56,6 +56,36 @@ node bin/m-todo.js vault save --pass S     # cofre cifrado inclui os cookies
 - O alvo do pool agora vai ate **7000 contas** (wizard, `--gen N`, `auto`, `daemon --target N`).
 - `daemon start --target 7000` mantem a criacao/ativacao em segundo plano respeitando o teto anti-ban (`rate`, padrao 15/h, max 20/h).
 
+## Modo turbo 80/h com proxies (anti-ban por IP)
+
+O gargalo real do rate-limit e o **IP**. Com um IP so o teto seguro e 15/h (max 20/h). Com uma
+lista de proxies, cada conta usa um proxy fixo (bucket guardado no pool) e o teto vira **por IP**:
+
+- cada IP: **padrao 12/h, maximo 15/h**, janela curta (metade do cap por IP a cada 10 min) e
+  espacamento minimo com jitter ±15% (ex.: 14/h por IP = ~39s entre contas daquele IP);
+- teto global = `N_proxies * 15/h` → **6 proxies ja sustentam 80/h** (7+ da folga);
+- a geracao em segundo plano abre um browser headless por IP (`.m-todo/profiles/gen-p<bucket>`)
+  e escolhe o IP com vaga mais cedo; o login/ativacao usa o mesmo proxy da conta (geracao e login
+  saem pelo mesmo IP);
+- proxy por conta + fingerprint Camoucat por perfil + WebRTC sem vazamento de UDP no Chromium.
+
+```bash
+# 1) coloque seus proxies (1 por linha: http://user:pass@host:port, socks5://... ou host:port:user:pass)
+node bin/m-todo.js proxies add --file proxies.txt
+node bin/m-todo.js proxies status
+# 2) ligue o turbo (80/h com 6+ proxies; sem proxy ele avisa e trava em 20/h)
+node bin/m-todo.js turbo 80
+# 3) rode a geracao/ativacao (ex.: 80 contas)
+node bin/m-todo.js gen 80
+# ou continua:  node bin/m-todo.js daemon start --target 7000 --interval 10
+```
+
+**Transparencia**: nao existe "100% anti-ban garantido" — nenhuma ferramenta pode prometer isso
+contra o Claude/Cloudflare. O que o turbo faz e diluir o sinal (IP diferente por conta, fingerprint
+por perfil, jitter, teto por IP, cookie-first). Com 6+ proxies residenciais de qualidade o risco cai
+muito e 80/h fica sustentavel; com proxy datacenter/ruim ou IP unico, o risco continua alto.
+Use `node bin/m-todo.js rate` para ver o uso por bucket/IP (`buckets`) e `--rate N` para ajustar.
+
 ## Criacao 100% automatica
 
 O fluxo `auto` gera contas ate o ALVO do pool e faz login de todas sem clique:
@@ -67,7 +97,7 @@ node bin/m-todo.js auto --gen 20 --parallel 1
 - e-mail inboxzu -> magic link -> onboarding (sem mudar nome: usa o nome padrao do Claude) -> `/api/organizations` 200 -> **plugin Caveman instalado e ativado** -> janela fecha sozinha
 - **sem captcha obrigatorio**: o Claude nao exige mais resolucao; o fluxo nao espera nem pede chave de captcha (o comando `captcha` fica so como legado opcional)
 - **Caveman por padrao em toda conta**: adiciona o marketplace `JuliusBrussee/caveman`, espera sincronizar, ativa o plugin e grava a regra `caveman-activate` nas preferencias da conta (todo chat ja responde em modo caveman). Desligue numa rodada com `--no-caveman`.
-- **ritmo anti-ban (rapido, mas com teto real)**: cada conta leva ~1 min, mas o `pace` limita a **15 acoes/hora por padrao** (maximo absoluto 20/h, nunca 100/h) com espacamento curto + jitter e janela curta de 8 acoes/10 min. Ajuste com `node bin/m-todo.js rate [H]` ou `--rate H`; para ver o status: `node bin/m-todo.js rate`.
+- **ritmo anti-ban (rapido, mas com teto real)**: cada conta leva ~1 min, mas o `pace` limita a **15 acoes/hora por padrao** em um IP so (max 20/h) com espacamento curto + jitter e janela curta; com proxies o teto e **por IP** (max 15/h por IP) e o global vira `N_proxies * 15/h` (6 proxies = 80/h no modo turbo — veja abaixo). Ajuste com `node bin/m-todo.js rate [H]`, `turbo [H]` ou `--rate H`; status: `node bin/m-todo.js rate`.
 - `node bin/m-todo.js doctor` mostra `pace` e `captcha` (legado)
 
 ## Download do Camoucat (pula se ja tem, rapido se falta)
