@@ -52,6 +52,10 @@ export async function newestLink(email) {
   return m && (m.link || m.code) ? m : null;
 }
 
+export async function newestMail(email) {
+  return newestLink(email);
+}
+
 export async function sendMagicLink(page, email, log) {
   await installCaptchaHook(page);
   await gotoClaude(page, '/login', log);
@@ -87,7 +91,8 @@ export async function createAccounts(page, target, { addToPool = true, log = con
   }
   const maxAttempts = want * maxFactor;
   let attempts = 0;
-  while (count() < want && attempts < maxAttempts) {
+  let abortedForCaptcha = false;
+  while (count() < want && attempts < maxAttempts && !abortedForCaptcha) {
     attempts++;
     const n = count() + 1;
     const tag = '[' + n + '/' + want + ']';
@@ -98,7 +103,13 @@ export async function createAccounts(page, target, { addToPool = true, log = con
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           await sendMagicLink(page, email, (m) => log && log(m));
-          await resolveCaptcha(page, { log, timeoutMs: 10 * 60 * 1000 }).catch(() => {});
+          const cap = await resolveCaptcha(page, { log, timeoutMs: 150000 }).catch((e) => ({ ok: false, how: 'erro', note: String((e && e.message) || e) }));
+          if (!cap || !cap.ok) {
+            abortedForCaptcha = true;
+            lastErr = new Error('captcha nao resolvido (' + String((cap && (cap.how || cap.note)) || 'timeout') + ')');
+            log('  ! captcha nao resolvido a tempo - rode com o servico configurado (node bin/m-todo.js captcha set --provider X --key Y) ou resolva na janela; geracao pausada');
+            break;
+          }
         } catch (e) { lastErr = e; }
         let wait = 1500;
         for (let w = 0; w < 12; w++) {
@@ -110,7 +121,8 @@ export async function createAccounts(page, target, { addToPool = true, log = con
         if (magic) break;
       }
       if (!magic) {
-        log('  ! ' + tag + ' ' + email + ' sem link/codigo' + (lastErr ? ' (' + String((lastErr && lastErr.message) || lastErr).slice(0, 100) + ')' : '') + ' — tentativa ' + attempts + '/' + maxAttempts);
+        if (abortedForCaptcha) break;
+        log('  ! ' + tag + ' ' + email + ' sem link/codigo' + (lastErr ? ' (' + String((lastErr && lastErr.message) || lastErr).slice(0, 100) + ')' : '') + ' - tentativa ' + attempts + '/' + maxAttempts);
         continue;
       }
       if (pool) {
@@ -125,6 +137,6 @@ export async function createAccounts(page, target, { addToPool = true, log = con
     }
   }
   const got = count();
-  log('  pool: ' + got + '/' + want + ' contas com e-mail' + (got < want ? ' (teto de ' + maxAttempts + ' tentativas atingido — rode de novo para completar)' : ' — alvo completo'));
+  log('  pool: ' + got + '/' + want + ' contas com e-mail' + (abortedForCaptcha ? ' (geracao pausada: captcha nao resolvido)' : (got < want ? ' (teto de ' + maxAttempts + ' tentativas atingido - rode de novo para completar)' : ' - alvo completo')));
   return out;
 }
