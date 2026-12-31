@@ -1,9 +1,9 @@
 // Claude Web (fluxo real validado pelo HTML/JS de 2026-12-31)
-// Fluxo: e-mail -> hCaptcha -> "Confira seu e-mail" -> pega o e-mail no inbox -> abre o magic link
+// Fluxo: e-mail -> "Confira seu e-mail" -> pega o e-mail no inbox -> abre o magic link
 // em nova aba -> confirma o login (ou captura o codigo exibido em [data-link-code]) -> cola o
 // codigo no campo #code da tela de login (data-step="code") -> clica verificar -> aceita tudo -> /chat + org
 import { randomUUID } from 'node:crypto';
-import { resolve as resolveCaptcha, installCaptchaHook } from '../core/captcha.js';
+import { resolve as resolveCaptcha, installCaptchaHook, hasCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 
 const ORGS = '/api/organizations';
@@ -535,19 +535,21 @@ export async function login(page, account, opts = {}) {
   await inp.waitFor({ timeout: 30000 }); await inp.fill(email);
   onStep('digitando o e-mail');
   await page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first().click();
-  onStep('enviando o e-mail de login (hCaptcha invisivel)');
+  onStep('enviando o e-mail de login');
 
-  // espera confirmacao OU captcha
+  // espera confirmacao direta (o Claude nao exige mais captcha) - tolera captcha se aparecer
   await page.waitForFunction(
     () => /Confira seu e-mail|We sent/i.test(document.body.innerText || '') || !!document.querySelector('[data-step="sent"][data-active], [data-step="code"][data-active]') || !!document.querySelector('iframe[src*="hcaptcha"], .h-captcha'),
     { timeout: 30000 }
   ).catch(() => {});
 
-  // captcha: com servico configurado resolve automatico; senao espera o humano (ou passa sozinho se invisivel)
-  const cap = await resolveCaptcha(page, { log: (m) => onStep(m.trim()), timeoutMs: opts.captchaTimeoutMs || 5 * 60 * 1000 });
-  if (cap.how === 'auto') onStep('captcha resolvido automaticamente');
-  else if (cap.how === 'human') onStep('captcha resolvido pelo humano');
-  if (!cap.ok) throw new Error('captcha nao resolvido a tempo (' + (cap.how || 'timeout') + ') — resolva na janela ou configure o servico: node bin/m-todo.js captcha set --provider X --key Y');
+  // captcha nao e mais obrigatorio: se nao houver widget na tela, segue direto.
+  // Se aparecer, tenta auto (somente se houver servico configurado) e nunca trava o fluxo.
+  if (await hasCaptcha(page)) {
+    const cap = await resolveCaptcha(page, { log: (m) => onStep(m.trim()), timeoutMs: opts.captchaTimeoutMs || 45000 }).catch(() => ({ ok: false, how: 'erro' }));
+    if (cap.ok) onStep(cap.how === 'auto' ? 'captcha resolvido automaticamente' : 'captcha resolvido');
+    else onStep('captcha presente mas nao resolvido - seguindo o fluxo');
+  }
 
   // espera "Confira seu e-mail" (data-step sent/code ativo) — e aborta cedo em erro de e-mail invalido
   const t0 = Date.now();
