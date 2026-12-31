@@ -9,7 +9,7 @@ import { launchPersistent } from '../core/antidetect.js';
 import { resolve as resolveCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 import { paceWait } from '../core/pace.js';
-import { restoreCookies, saveCookiesFromContext, hasCookies } from '../core/cookies.js';
+import { restoreCookies, saveCookiesFromContext, hasCookies, switchAccount } from '../core/cookies.js';
 
 const require = createRequire(import.meta.url);
 
@@ -46,7 +46,25 @@ export async function detectGateway(page) {
   };
 }
 
-export async function runAccount(account, { headless = false, ask = true, keepOpenOnFail = true, captchaTimeoutMs = 0, acceptTimeoutMs = 0, pace = true, caveman = true, cavemanTimeoutMs = 45000, name = null } = {}) {
+// navegador unico do usuario (modo "app"): troca de conta dentro dele, sem fechar abas
+let sharedBrowser = null;
+
+export function getSharedBrowser() { return sharedBrowser; }
+
+// espera a janela compartilhada fechar (mantem o processo vivo para o navegador continuar aberto)
+export function waitForSharedClose() {
+  return new Promise((res) => {
+    const ctx = sharedBrowser && sharedBrowser.context;
+    if (!ctx) return res({ closed: true });
+    let done = false;
+    const fin = () => { if (!done) { done = true; try { sharedBrowser = null; } catch {} res({ closed: true }); } };
+    ctx.once('close', fin);
+    const iv = setInterval(() => { try { if (!ctx.pages || ctx.pages().length === 0) { /* mantem se ainda ha processo */ } } catch { clearInterval(iv); fin(); } }, 2000);
+    iv.unref && iv.unref();
+  });
+}
+
+export async function runAccount(account, { headless = false, ask = true, keepOpenOnFail = true, keepOpen = false, captchaTimeoutMs = 0, acceptTimeoutMs = 0, pace = true, caveman = true, cavemanTimeoutMs = 45000, name = null, sharedCtx = null, sharedPage = null } = {}) {
   const conn = getConnector(account.provider);
   const t0 = Date.now();
   step('1/5', 'conta: ' + (account.email || account.id));
@@ -56,33 +74,55 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     return { id: account.id, provider: 'codex', ok: !!r?.ok, ms: Date.now() - t0, ...r };
   }
 
-  step('2/5', 'abrindo a aba (visivel)…');
-  let launched;
-  try {
-    launched = await launchPersistent(profileDir('claude', account.id), { headless, log: (m) => step('2/5', m) });
-  } catch (e) {
-    return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e) };
+  const usingShared = !!(sharedCtx && sharedPage && !sharedPage.isClosed());
+  let ctx, page;
+  if (usingShared) {
+    ctx = sharedCtx; page = sharedPage;
+    step('2/5', 'trocando de conta no navegador aberto (sem fechar aba)…');
+  } else {
+    step('2/5', 'abrindo a aba (visivel)…');
+    let launched;
+    try {
+      launched = await launchPersistent(profileDir('claude', account.id), { headless, log: (m) => step('2/5', m) });
+    } catch (e) {
+      return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e) };
+    }
+    ctx = launched.context;
+    page = ctx.pages()[0] || await ctx.newPage();
   }
-  const ctx = launched.context;
-  const page = ctx.pages()[0] || await ctx.newPage();
+  // a janela nunca fecha sozinha quando keepOpen/shared (o usuario decide)
+  const mayClose = !keepOpen && !usingShared;
   page.on('console', msg => { if (/gateway|cloudflare|warp/i.test(msg.text())) warn('page: ' + msg.text().slice(0, 120)); });
 
   try {
     // 1) tenta entrar pelos cookies salvos ANTES de qualquer e-mail (funciona mesmo com a caixa de e-mail fora)
     if (account.provider === 'claude' && hasCookies(account.id)) {
-      const restored = await restoreCookies(ctx, account.id).catch(() => 0);
-      if (restored) {
-        step('3/5', 'cookies salvos restaurados (' + restored + ') — tentando entrar sem e-mail');
-        const ck = await conn.cookieLogin(page, { onStep: (t, m) => step('4/5', t + (m ? ' - ' + m : '')) }).catch(() => null);
-        if (ck && ck.ok) {
-          const saved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: ck.org }).catch(() => null);
-          step('5/5', 'conta ativa por cookie (org ' + String(ck.org).slice(0, 8) + '…)' + (saved && saved.ok ? ' · cookie renovado' : ''));
-          if (!keepOpenOnFail) await ctx.close().catch(() => {});
-          return { id: account.id, provider: 'claude', ok: true, org: ck.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
+      if (usingShared) {
+        // troca a sessao DENTRO do mesmo navegador/aba: limpa cookies, injeta os da conta e recarrega /chat
+        step('3/5', 'trocando sessao no navegador pelos cookies salvos (sem e-mail)');
+        const sw = await switchAccount(page, ctx, account.id, { log: (m) => step('3/5', m) }).catch(() => null);
+        if (sw && sw.ok) {
+          const saved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: sw.org }).catch(() => null);
+          step('5/5', 'conta ativa no navegador por cookie (org ' + String(sw.org).slice(0, 8) + '…)' + (saved && saved.ok ? ' · cookie renovado' : ''));
+          return { id: account.id, provider: 'claude', ok: true, org: sw.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
         }
-        step('3/5', 'cookie expirou — renovando por e-mail');
+        step('3/5', 'cookie expirou — renovando por e-mail na mesma aba');
+      } else {
+        const restored = await restoreCookies(ctx, account.id).catch(() => 0);
+        if (restored) {
+          step('3/5', 'cookies salvos restaurados (' + restored + ') — tentando entrar sem e-mail');
+          const ck = await conn.cookieLogin(page, { onStep: (t, m) => step('4/5', t + (m ? ' - ' + m : '')) }).catch(() => null);
+          if (ck && ck.ok) {
+            const saved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: ck.org }).catch(() => null);
+            step('5/5', 'conta ativa por cookie (org ' + String(ck.org).slice(0, 8) + '…)' + (saved && saved.ok ? ' · cookie renovado' : ''));
+            if (mayClose && !keepOpenOnFail) await ctx.close().catch(() => {});
+            return { id: account.id, provider: 'claude', ok: true, org: ck.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
+          }
+          step('3/5', 'cookie expirou — renovando por e-mail');
+        }
       }
     }
+    if (usingShared) { try { await ctx.clearCookies(); } catch {} }
 
     const pre = await detectGateway(page);
     if (pre.gateway) {
@@ -108,11 +148,11 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     let ckSaved = null;
     if (r.ok) ckSaved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: r.org }).catch(() => null);
     step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' + (r.name ? ' · nome ' + r.name : '') + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : '') + (ckSaved && ckSaved.ok ? ' · cookie salvo (' + ckSaved.count + ')' : '') : 'nao ativou');
-    if (r.ok || !keepOpenOnFail) await ctx.close().catch(() => {});
+    if (mayClose && (r.ok && !keepOpen || !keepOpenOnFail)) await ctx.close().catch(() => {});
     return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null, cookies: ckSaved };
   } catch (e) {
     warn('falhou: ' + String(e.message || e).slice(0, 120));
-    if (keepOpenOnFail) {
+    if (usingShared || keepOpen || keepOpenOnFail) {
       warn('a janela continua aberta para voce ver/continuar (nao fecha sozinha)');
       return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e), windowKept: true };
     }
@@ -120,7 +160,6 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e) };
   }
   // NOTA: sem finally { ctx.close() } — a janela nao fecha do nada.
-  // Fecha so quando o usuario quiser (ou quando a conta conclui e --auto-close e passado).
 }
 
 export async function runPool(provider, parallel = 1, opts = {}) {
@@ -129,10 +168,26 @@ export async function runPool(provider, parallel = 1, opts = {}) {
   if (!accounts.length) { warn('nenhuma conta com e-mail no pool — rode: m-todo add ...'); return []; }
   const results = [];
   let idx = 0;
+  // modo padrao (claude): UM navegador visivel que troca de conta por cookie, sem fechar abas.
+  // Cada conta continua no navegador; o historico/conversas ficam na conta no servidor.
+  const shared = provider === 'claude' && opts.sharedBrowser !== false && !opts.sharedCtx;
+  let sharedCtx = null, sharedPage = null;
+  if (shared) {
+    const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: opts.headless === true, log: (m) => step('2/5', m) });
+    sharedCtx = launched.context;
+    sharedPage = sharedCtx.pages()[0] || await sharedCtx.newPage();
+    sharedPage.on('console', (msg) => { if (/gateway|cloudflare|warp/i.test(msg.text())) warn('page: ' + msg.text().slice(0, 120)); });
+    sharedBrowser = launched;
+    const onClose = () => { if (sharedBrowser && sharedBrowser.context === sharedCtx) sharedBrowser = null; };
+    try { sharedCtx.once('close', onClose); } catch {}
+  }
   async function worker() {
     while (idx < accounts.length) {
       const acc = accounts[idx++];
-      const r = await runAccount(acc, { headless: false, ...opts });
+      const r = await runAccount(acc, {
+        headless: false, ...opts,
+        ...(shared ? { sharedCtx, sharedPage, keepOpen: true } : {}),
+      });
       results.push(r);
       if (r && r.ok) {
         if (r.name) pool.setName(acc.id, r.name);
