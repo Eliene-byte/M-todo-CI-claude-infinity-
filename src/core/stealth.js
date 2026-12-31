@@ -3,11 +3,11 @@
 // Nada aqui promete anonimato total; e higiene de comportamento + ritmo.
 export const rules = {
   // ritmo: nunca trocar de conta em rajada
-  minGapBetweenSwitchesMs: 60_000,      // 1 min entre trocas
-  jitterMs: 15_000,                      // aleatoriedade +-15s
-  maxSwitchesPerHour: 6,                 // teto de rotacoes por hora
+  minGapBetweenSwitchesMs: 15_000,      // troca rapida: 15s entre contas (o teto real fica no pace.js)
+  jitterMs: 5_000,                       // aleatoriedade +-5s
+  maxSwitchesPerHour: 20,                // teto de rotacoes/hora (pace.js ainda limita a 15/h por padrao)
   // atraso humano antes de acoes
-  humanize: { minMs: 180, maxMs: 900 },
+  humanize: { minMs: 60, maxMs: 220 },
   // dia/noite: reduz atividade em horario de pico?
   quietHours: null,                      // ex: [0, 6]
   // fingerprint: 1 perfil persistente por conta (nao trocar user-agent)
