@@ -43,17 +43,17 @@ function pickCode(text) {
   // rotulo: codigo / código / code / verification / verify / pin / otp
   const label = '(?:c[o\u00f3]digo|code|verifica(?:r|tion)|verifica[c\u00e7][a\u00e3]o|pin|otp|token)';
   // codigo numerico, inclusive com espaco/hifen no meio (ex.: "730 155" ou "482-913")
-  const numLabel = clean.match(new RegExp(label + '[^\\dA-Za-z]{1,40}(\\d(?:[ -]?\\d){3,8})\\b', 'i'));
+  const numLabel = clean.match(new RegExp(label + '[^\\n]{1,40}?(\\d(?:[ -]?\\d){3,8})\\b', 'i'));
   if (numLabel && numLabel[1]) {
     const only = numLabel[1].replace(/[ -]/g, '');
     if (only.length >= 4 && only.length <= 8) return only;
   }
   // codigo alfanumerico rotulado (precisa ter ao menos um digito para nao pegar a palavra "code")
-  const alnum = clean.match(new RegExp(label + '[^\\dA-Za-z]{1,40}(?=[A-Za-z0-9]*\\d)([A-Za-z0-9]{4,8})\\b', 'i'));
+  const alnum = clean.match(new RegExp(label + '[^\\n]{1,40}?(?=[A-Za-z0-9]*\\d)([A-Za-z0-9]{4,8})\\b', 'i'));
   if (alnum && alnum[1]) return alnum[1];
-  // fallback: qualquer numero de 6 digitos isolado
-  const six = clean.match(/\b(\d{6})\b/);
-  return six ? six[1] : null;
+  // fallback: numero isolado de 5 a 8 digitos (o Claude manda codigo de 5 digitos, ex.: 90375)
+  const any = clean.match(/\b\d{5,8}\b/);
+  return any ? any[0] : null;
 }
 
 function pickLinks(html) {
