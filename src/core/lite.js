@@ -20,18 +20,19 @@ export function hardware() {
 
 const LITE_FILE = () => path.join(process.cwd(), '.m-todo', 'lite.json');
 
-export function mode() {
+export function profile() {
   const env = (process.env.MTODO_LITE || '').trim().toLowerCase();
   if (env === '1' || env === 'true' || env === 'lite') return 'lite';
   if (env === '0' || env === 'false' || env === 'normal') return 'normal';
   try {
     const j = JSON.parse(fs.readFileSync(LITE_FILE(), 'utf8'));
+    if (j && j.profile) return j.profile;
     if (j && j.mode) return j.mode;
   } catch {}
   return hardware().weak ? 'lite' : 'normal';
 }
-
-export function isLite() { return mode() === 'lite'; }
+export function mode() { const p = profile(); return p === 'eco' ? 'lite' : p; }
+export function isLite() { return profile() !== 'normal'; }   // 'eco' e 'lite' contam como economia
 
 export function setMode(m) {
   const v = String(m || '').toLowerCase();
@@ -43,16 +44,20 @@ export function setMode(m) {
 }
 
 export function settings() {
-  const lite = isLite();
+  const p = profile();
+  const lite = p !== 'normal';
+  const eco = p === 'eco';
+  const hw = hardware();
   return {
     mode: lite ? 'lite' : 'normal',
-    hardware: hardware(),
+    profile: p,
+    hardware: { ...hw, weak: hw.weak || p !== 'normal' },
     browser: {
       single: lite,
-      viewport: lite ? { width: 1024, height: 640 } : { width: 1280, height: 800 },
+      viewport: lite ? (eco ? { width: 960, height: 600 } : { width: 1024, height: 640 }) : { width: 1280, height: 800 },
       humanize: !lite,
-      extraArgs: lite ? ['--disable-dev-shm-usage', '--js-flags=--max-old-space-size=256', '--disable-gpu', '--renderer-process-limit=2'] : [],
+      extraArgs: lite ? (eco ? ['--disable-dev-shm-usage', '--js-flags=--max-old-space-size=192', '--disable-gpu', '--renderer-process-limit=1'] : ['--disable-dev-shm-usage', '--js-flags=--max-old-space-size=256', '--disable-gpu', '--renderer-process-limit=2']) : [],
     },
-    watchIntervalMs: lite ? 4000 : 2500,
+    watchIntervalMs: eco ? 5000 : lite ? 4000 : 2500,
   };
 }
