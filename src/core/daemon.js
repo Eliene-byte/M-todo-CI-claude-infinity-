@@ -278,7 +278,11 @@ export async function runDaemon(opts = {}) {
         if (stopping) break;
         try {
           const r = await runAccount(acc, { headless, keepOpenOnFail: false, captchaTimeoutMs: 120000 });
-          if (r && r.ok) { pool.markActive(acc.id, r.org || null); say('  ativa: ' + acc.email + ' (org ' + String(r.org || '').slice(0, 8) + ')'); }
+          if (r && r.ok) {
+            if (r.name) pool.setName(acc.id, r.name);
+            pool.markActive(acc.id, r.org || null);
+            say('  ativa: ' + acc.email + (r.name ? ' · ' + r.name : '') + ' (org ' + String(r.org || '').slice(0, 8) + ')' + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : ''));
+          }
           else { pool.markFailed(acc.id); say('  falhou: ' + acc.email + ' — ' + String(r && r.error || 'sem org').slice(0, 120)); }
         } catch (e) {
           pool.markFailed(acc.id);
