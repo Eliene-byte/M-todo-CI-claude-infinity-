@@ -11,6 +11,8 @@ import { createAccounts, makeGenLauncher } from '../src/core/generator.js';
 import { addProxies, clearProxies, proxyStatus, listProxies, detectAllProxyGeo, coolingBuckets } from '../src/core/proxies.js';
 import { domainsStatus } from '../src/core/domains.js';
 import { routerStep, startRouter } from '../src/core/router-pool.js';
+import * as cloud from '../src/core/cloudstore.js';
+import { syncConversations, listConversations } from '../src/core/conversations.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
 import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
@@ -49,6 +51,8 @@ function usage() {
   console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 15, max 20 sem proxy)');
   console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
   console.log('  loop [--parallel 1] [--target N] [--once] [--headless]  roteador por ONDA: esgotou a conta -> proxima; onda esgotou -> cria onda nova com N contas novas');
+  console.log('  cloud [setup|invite|push|pull|status|sync]  salva tudo no Discord: gera e COPIA o link de autorizacao pro navegador (contas+cookies+conversas)');
+  console.log('  conversas [sync|list] [--id ID]        salva as conversas das contas (inclusive antigas) em .m-todo/conversations');
   console.log('  max [N]                                poe o ritmo no maximo de contas por minuto (N/min, limitado ao teto por IP = N*15/h)');
   console.log('  domains [add|clear]                    dominios de e-mail: 4 do inboxzu (principal) + extras que voce adicionar');
   console.log('  proxies [status|add --file F|add linha...|geo|clear]  pool de proxies por conta/IP (http/socks5) — base do turbo 80/h');
@@ -84,6 +88,47 @@ async function main() {
       const m = maxRatePerMinute(arg);
       const r = setRate(m.hourlyCap, { requestedRaw: m.wanted });
       out({ ...m, rate: r, dica: m.clamped ? 'pedido acima do teto: ' + m.note : 'rodando no maximo permitido (' + m.picked + '/min)' });
+      break;
+    }
+    case 'cloud': {
+      const sub = argv[1] || 'status';
+      if (sub === 'status') { out(cloud.status()); break; }
+      if (sub === 'setup') {
+        // configura o Discord e gera/copia o link de autorizacao JA no terminal (antes da automacao)
+        const st = cloud.configure({ clientId: flag('client-id') || flag('client'), token: flag('token'), channelId: flag('channel') || flag('channel-id'), guildId: flag('guild') });
+        out({ ok: true, ...st });
+        if (st.clientId) { try { const r = cloud.promptInviteLink(); out({ link: r.link, copied: r.copied }); } catch (e) { console.log('  (link nao gerado: ' + String(e.message || e) + ')'); } }
+        console.log('  depois de autorizar o bot: m-todo cloud setup --token TOKEN_DO_BOT --channel ID_DO_CANAL');
+        break;
+      }
+      if (sub === 'invite') { try { const r = cloud.promptInviteLink({ clientId: flag('client-id') || undefined }); out({ link: r.link, copied: r.copied }); } catch (e) { throw new Error(String(e.message || e)); } break; }
+      if (sub === 'push') { out(await cloud.pushCloud({ channelId: flag('channel') || undefined })); break; }
+      if (sub === 'pull') { const r = await cloud.pullCloud({ channelId: flag('channel') || undefined, apply: !has('no-apply') }); const s = load(); s.target = s.target || 20; save(s); out(r); break; }
+      if (sub === 'sync') { out(await cloud.syncCloud()); break; }
+      console.log('cloud status|setup [--client-id X] [--token T] [--channel CH]|invite|push|pull|sync');
+      break;
+    }
+    case 'conversas': {
+      const sub = argv[1] || 'list';
+      const s = load();
+      const accs = (s.accounts || []).filter(a => a.provider === 'claude' && a.email);
+      if (sub === 'list') { out({ total: accs.length, contas: listConversations(accs) }); break; }
+      if (sub === 'sync') {
+        const id = flag('id');
+        const targets = id ? accs.filter(a => a.id === id) : accs;
+        const res = [];
+        for (const a of targets) {
+          // sincroniza pela sessao (cookie) da conta no navegador compartilhado
+          try {
+            const { runAccount } = await import('../src/workers/pool-worker.js');
+            const r = await runAccount(a, { keepOpenOnFail: false, pace: false, caveman: false });
+            res.push({ id: a.id, email: a.email, ok: !!(r && r.ok), conversations: r && r.conversations ? r.conversations : null });
+          } catch (e) { res.push({ id: a.id, email: a.email, ok: false, error: String((e && e.message) || e).slice(0, 120) }); }
+        }
+        out(res);
+        break;
+      }
+      console.log('conversas list | conversas sync [--id ID]');
       break;
     }
     case 'loop': {
