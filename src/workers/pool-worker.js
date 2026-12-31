@@ -9,7 +9,7 @@ import { launchPersistent } from '../core/antidetect.js';
 import { resolve as resolveCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 import { paceWait } from '../core/pace.js';
-import { listProxies, proxyForBucket, proxyIndexOf, recordProxyBan, recordProxyOk } from '../core/proxies.js';
+import { listProxies, proxyForBucket, proxyIndexOf, recordProxyBan, recordProxyOk, coolingBuckets } from '../core/proxies.js';
 import { checkAccountExhausted, attachUsageWatcher } from '../core/usage.js';
 import { restoreCookies, saveCookiesFromContext, hasCookies, switchAccount } from '../core/cookies.js';
 
@@ -67,6 +67,17 @@ export function waitForSharedClose() {
   });
 }
 
+// no navegador compartilhado: fecha abas extras (ex.: aba do magic link) e deixa a aba unica no /chat
+async function tidyShared(ctx, page) {
+  try {
+    for (const p of ctx.pages()) { if (p !== page && !p.isClosed()) await p.close().catch(() => {}); }
+    const u = page.url() || '';
+    if (u && !/\/chat(\/|$|\?)/.test(u) && !/\/new(\/|$|\?)/.test(u)) {
+      await page.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    }
+  } catch {}
+}
+
 export async function runAccount(account, { headless = false, ask = true, keepOpenOnFail = true, keepOpen = false, captchaTimeoutMs = 0, acceptTimeoutMs = 0, pace = true, caveman = true, cavemanTimeoutMs = 45000, name = null, sharedCtx = null, sharedPage = null, skipExhausted = true } = {}) {
   const conn = getConnector(account.provider);
   const t0 = Date.now();
@@ -75,6 +86,11 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
   if (account.provider === 'codex') {
     const r = await conn.switchAuth(account);
     return { id: account.id, provider: 'codex', ok: !!r?.ok, ms: Date.now() - t0, ...r };
+  }
+
+  // 0) conta ESGOTADA ainda na geladeira: nem abre browser (volta sozinha depois do cooldown)
+  if (skipExhausted && account.exhausted && (!account.exhaustedUntil || Date.parse(account.exhaustedUntil) > Date.now())) {
+    return { id: account.id, provider: 'claude', ok: false, skipped: true, exhausted: true, exhaustedReason: account.exhaustedReason || 'limite', ms: Date.now() - t0 };
   }
 
   const usingShared = !!(sharedCtx && sharedPage && !sharedPage.isClosed());
@@ -107,12 +123,6 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
   if (usageWatcher) { try { usageWatcher.hits.length = 0; } catch {} }
 
   try {
-    // 0) conta ESGOTADA ainda na geladeira: nao tenta de novo (volta sozinha depois do cooldown)
-    if (skipExhausted && account.exhausted && (!account.exhaustedUntil || Date.parse(account.exhaustedUntil) > Date.now())) {
-      if (mayClose) await ctx.close().catch(() => {});
-      return { id: account.id, provider: 'claude', ok: false, skipped: true, exhausted: true, exhaustedReason: account.exhaustedReason || 'limite', ms: Date.now() - t0 };
-    }
-
     // 1) tenta entrar pelos cookies salvos ANTES de qualquer e-mail (funciona mesmo com a caixa de e-mail fora)
     if (account.provider === 'claude' && hasCookies(account.id)) {
       if (usingShared) {
@@ -126,8 +136,10 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
           const ex = await checkAccountExhausted(page, sw.org, { watcher: usageWatcher }).catch(() => ({ exhausted: false }));
           if (ex.exhausted) {
             warn('conta ' + (account.email || account.id) + ' ESGOTOU (' + ex.reason + ') — vai para a geladeira e o roteador troca para a proxima');
+            await tidyShared(ctx, page);
             return { id: account.id, provider: 'claude', ok: false, exhausted: true, exhaustedReason: ex.reason, org: sw.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
           }
+          await tidyShared(ctx, page);
           return { id: account.id, provider: 'claude', ok: true, org: sw.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
         }
         step('3/5', 'cookie expirou — renovando por e-mail na mesma aba');
@@ -204,6 +216,7 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     if (r.ok) ex = await checkAccountExhausted(page, r.org, { watcher: usageWatcher }).catch(() => ({ exhausted: false }));
     step('5/5', r.ok ? (ex.exhausted ? 'conta ESGOTOU (limite) — vai para a geladeira' : 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' + (r.name ? ' · nome ' + r.name : '') + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : '') + (ckSaved && ckSaved.ok ? ' · cookie salvo (' + ckSaved.count + ')' : '')) : 'nao ativou');
     if (ex.exhausted) warn('ESGOTOU ' + (account.email || account.id) + ' (' + (ex.reason || 'limite') + ') — trocando para a proxima conta');
+    if (usingShared && r.ok) await tidyShared(ctx, page);
     if (mayClose && (r.ok && !keepOpen || !keepOpenOnFail)) await ctx.close().catch(() => {});
     return { id: account.id, provider: 'claude', ok: !!r.ok && !ex.exhausted, exhausted: !!ex.exhausted, exhaustedReason: ex.reason || null, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null, cookies: ckSaved, warmed: warmup };
   } catch (e) {
@@ -234,7 +247,14 @@ export async function runPool(provider, parallel = 1, opts = {}) {
   const shared = provider === 'claude' && opts.sharedBrowser !== false && !opts.sharedCtx;
   let sharedCtx = null, sharedPage = null;
   if (shared) {
-    const appProxy = opts.proxy !== undefined ? opts.proxy : (listProxies()[0] || null);
+    // usa o primeiro proxy fora da geladeira (se todos estiverem, usa o primeiro mesmo)
+    let appProxy = null;
+    if (opts.proxy !== undefined) appProxy = opts.proxy;
+    else {
+      const px = listProxies();
+      const blocked = new Set([...coolingBuckets()]);
+      appProxy = px.find((_, i) => !blocked.has(i)) || px[0] || null;
+    }
     const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: opts.headless === true, log: (m) => step('2/5', m), proxy: appProxy });
     sharedCtx = launched.context;
     sharedPage = sharedCtx.pages()[0] || await sharedCtx.newPage();
