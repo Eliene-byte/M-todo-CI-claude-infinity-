@@ -8,6 +8,7 @@ import { Pool } from '../core/pool.js';
 import { launchPersistent } from '../core/antidetect.js';
 import { resolve as resolveCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
+import { paceWait } from '../core/pace.js';
 
 const require = createRequire(import.meta.url);
 
@@ -44,7 +45,7 @@ export async function detectGateway(page) {
   };
 }
 
-export async function runAccount(account, { headless = false, ask = true, keepOpenOnFail = true, captchaTimeoutMs = 0, acceptTimeoutMs = 0 } = {}) {
+export async function runAccount(account, { headless = false, ask = true, keepOpenOnFail = true, captchaTimeoutMs = 0, acceptTimeoutMs = 0, pace = true, caveman = true, cavemanTimeoutMs = 45000, name = null } = {}) {
   const conn = getConnector(account.provider);
   const t0 = Date.now();
   step('1/5', 'conta: ' + (account.email || account.id));
@@ -78,16 +79,21 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     // NAO espera captcha aqui: a pagina ainda esta em branco (sem captcha).
     // O captcha e tratado dentro do login, depois do clique em "Continuar com e-mail".
 
+    // ritmo anti-ban: espacamento + teto por hora antes de cada login/ativacao
+    if (pace) await paceWait('login', { log: (m) => step('3/5', String(m).trim()) });
+
     step('3/5', 'login: digitando ' + account.email + ' e enviando o link');
-    const r = await conn.login(page, account, {
+    const accWithName = { ...account, name: name || account.name || null };
+    const r = await conn.login(page, accWithName, {
       latestMagicLink,
       captchaTimeoutMs: captchaTimeoutMs || undefined,
       acceptTimeoutMs: acceptTimeoutMs || undefined,
+      caveman, cavemanTimeoutMs,
       onStep: (t, m) => step('4/5', t + (m ? ' - ' + m : '')),
     });
-    step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' : 'nao ativou');
+    step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' + (r.name ? ' · nome ' + r.name : '') + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : '') : 'nao ativou');
     if (r.ok || !keepOpenOnFail) await ctx.close().catch(() => {});
-    return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId };
+    return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null };
   } catch (e) {
     warn('falhou: ' + String(e.message || e).slice(0, 120));
     if (keepOpenOnFail) {
@@ -112,8 +118,10 @@ export async function runPool(provider, parallel = 1, opts = {}) {
       const acc = accounts[idx++];
       const r = await runAccount(acc, { headless: false, ...opts });
       results.push(r);
-      if (r && r.ok) pool.markActive(acc.id, r.org || null);
-      else pool.markFailed(acc.id);
+      if (r && r.ok) {
+        if (r.name) pool.setName(acc.id, r.name);
+        pool.markActive(acc.id, r.org || null);
+      } else pool.markFailed(acc.id);
     }
   }
   await Promise.all(Array.from({ length: Math.min(parallel, accounts.length) }, worker));
