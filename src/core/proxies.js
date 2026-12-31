@@ -179,20 +179,25 @@ export function proxyStatus() {
   const map = readGeo();
   const health = readHealth();
   const now = Date.now();
+  const proxies = list.map((p, i) => {
+    const key = p.server + '|' + (p.username || '');
+    const g = map[key] || {};
+    const h = health[key] || {};
+    const cooling = h.coolUntil && h.coolUntil > now;
+    return {
+      i, server: p.server, user: p.username || null,
+      cc: g.cc || null, city: g.city || null, isp: g.isp || null,
+      locale: g.cc ? localeForCountry(g.cc).locale : null, timezone: g.tz || null,
+      issued: h.issued || 0, banned: h.banned || 0, cooling, coolLeftSec: cooling ? Math.ceil((h.coolUntil - now) / 1000) : 0,
+    };
+  });
+  // diversidade: conta quantos provedores/ASN distintos (6 proxies do mesmo provedor nao valem 6 IPs no Cloudflare)
+  const isps = new Set(proxies.map(x => x.isp).filter(Boolean));
+  const uniqueIps = new Set(proxies.map(x => { try { return new URL(x.server).hostname; } catch { return x.server; } }));
   return {
     total: list.length,
-    proxies: list.map((p, i) => {
-      const key = p.server + '|' + (p.username || '');
-      const g = map[key] || {};
-      const h = health[key] || {};
-      const cooling = h.coolUntil && h.coolUntil > now;
-      return {
-        i, server: p.server, user: p.username || null,
-        cc: g.cc || null, city: g.city || null, isp: g.isp || null,
-        locale: g.cc ? localeForCountry(g.cc).locale : null, timezone: g.tz || null,
-        issued: h.issued || 0, banned: h.banned || 0, cooling, coolLeftSec: cooling ? Math.ceil((h.coolUntil - now) / 1000) : 0,
-      };
-    }),
+    diversity: { uniqueIps: uniqueIps.size, providers: isps.size, providersList: [...isps].slice(0, 10) },
+    proxies,
   };
 }
 
@@ -241,6 +246,13 @@ export function recordProxyBan(bucket, reason = '') {
   h[k] = cur;
   writeHealth(h);
   return { key: k, banned: cur.banned, coolUntil: cur.coolUntil, coolHours: Math.round((cur.coolUntil - Date.now()) / 3600000) };
+}
+
+/** Buckets que ainda nao estao em cooldown (podem receber a rajada inicial). */
+export function freeBuckets() {
+  const list = listProxies();
+  const blocked = coolingBuckets();
+  return list.map((_, i) => i).filter(i => !blocked.has(i));
 }
 
 /** Quais buckets estao em cooldown (nao devem receber contas novas). */
