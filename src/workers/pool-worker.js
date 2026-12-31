@@ -69,8 +69,8 @@ export function waitForSharedClose() {
   });
 }
 
-// no navegador compartilhado: NAO fecha abas do usuario (a pessoa pode estar usando a aba dela).
-// So garante que a aba de trabalho (page) esta em /chat quando ela e' a unica/desta conta.
+// no navegador compartilhado: a automacao roda na ABA DE TRABALHO (page) — a aba do usuario NUNCA e' navegada nem fechada.
+// So garante que a aba de trabalho esta em /chat.
 async function tidyShared(ctx, page) {
   try {
     const u = page.url() || '';
@@ -286,13 +286,14 @@ export async function runPool(provider, parallel = 1, opts = {}) {
     }
     const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: opts.headless === true, log: (m) => step('2/5', m), proxy: appProxy });
     sharedCtx = launched.context;
-    sharedPage = sharedCtx.pages()[0] || await sharedCtx.newPage();
+    // NAO usa a aba do usuario: abre uma aba propria da automacao (a aba que o usuario esta vendo fica intacta)
+    sharedPage = opts.sharedPage || await sharedCtx.newPage();
     sharedPage.on('console', (msg) => { if (/gateway|cloudflare|warp/i.test(msg.text())) warn('page: ' + msg.text().slice(0, 120)); });
     sharedBrowser = launched;
     const onClose = () => { if (sharedBrowser && sharedBrowser.context === sharedCtx) sharedBrowser = null; };
     try { sharedCtx.once('close', onClose); } catch {}
   } else if (shared && sharedCtx && !sharedPage) {
-    sharedPage = sharedCtx.pages()[0] || await sharedCtx.newPage();
+    sharedPage = await sharedCtx.newPage();
   }
   async function worker() {
     while (idx < accounts.length) {
