@@ -14,6 +14,7 @@ import { routerStep, startRouter } from '../src/core/router-pool.js';
 import * as cloud from '../src/core/cloudstore.js';
 import * as cloudAuth from '../src/core/cloudauth.js';
 import * as lite from '../src/core/lite.js';
+import * as autotune from '../src/core/autotune.js';
 import { syncConversations, listConversations } from '../src/core/conversations.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +57,7 @@ function usage() {
   console.log('  task "pergunta" [--provider claude]    manda a tarefa no claude.ai; se o limite acabar no meio, troca de conta e CONTINUA (contingencia)');
   console.log('  watch [--interval MS] [--max N]        MONITORA a aba em uso: se o limite acabar na tela, marca a conta, troca para a proxima e continua (sem fechar aba)');
   console.log('  lite [on|off|status]                   modo economia p/ notebook fraco (1 browser, sem humanize, menos CPU)');
+  console.log('  autotune [--profile eco|lite|normal]   identifica o notebook (CPU/RAM/disco/GPU) e escolhe o perfil sozinho');
   console.log('  conversas sync [--id ID] | conversas list   salva as conversas das contas localmente (.m-todo/conversations)');
   console.log('  cloud login [--client-id ID]           login com DISCORD (OAuth2 user, sem bot): abre o navegador e autoriza (scope identify)');
   console.log('  cloud login-status | cloud dir [--dir PASTA]   quem esta logado / pasta de nuvem do backup (OneDrive/Drive/Dropbox)');
@@ -75,6 +77,13 @@ function usage() {
 function out(obj) { console.log(has('json') ? JSON.stringify(obj, null, 2) : obj); }
 
 async function main() {
+  // autotune silencioso na primeira execucao (identifica o notebook e escolhe o perfil)
+  try {
+    if (!fs.existsSync(path.join(process.cwd(), '.m-todo', 'autotune.json'))) {
+      const r = autotune.autotune({ log: () => {} });
+      console.log('  autotune: perfil ' + r.profile + ' (' + r.reason + ')');
+    }
+  } catch {}
   // --rate H aplica (e persiste) o teto anti-ban antes de qualquer comando
   if (flag('rate')) {
     const r = setRate(flag('rate'));
@@ -160,6 +169,12 @@ async function main() {
         break;
       }
       console.log('conversas list | conversas sync [--id ID]');
+      break;
+    }
+    case 'autotune': {
+      const force = flag('profile') || null;
+      const r = autotune.autotune({ forceProfile: force, log: (m) => console.log(m) });
+      out(r);
       break;
     }
     case 'lite': {
