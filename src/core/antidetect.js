@@ -10,6 +10,7 @@
 
 import { ensureCamoucat, status as camFetchStatus } from './camoucat-fetch.js';
 import { geoForProxy } from './proxies.js';
+import { settings as liteSettings } from './lite.js';
 
 export function provider() { return (process.env.ANTIDETECT || 'auto').toLowerCase(); }
 
@@ -42,14 +43,15 @@ async function chromiumLaunch(profileDir, opts = {}) {
   if (opts.proxy) { try { geo = await geoForProxy(opts.proxy); } catch { geo = null; } }
   const locale = opts.locale || (geo && geo.locale) || 'pt-BR';
   const timezone = opts.timezone || (geo && geo.timezone) || undefined;
+  const ls = liteSettings();
   const context = await chromium.launchPersistentContext(profileDir, {
     headless: opts.headless === true,
-    viewport: { width: 1280, height: 800 },
+    viewport: ls.browser.viewport,
     locale,
     ...(timezone ? { timezoneId: timezone } : {}),
     userAgent: CHROME_UA,
     ...(proxyOpt ? { proxy: proxyOpt } : {}),
-    args: ['--start-maximized', '--disable-blink-features=AutomationControlled', ...(proxyOpt ? ['--webrtc-ip-handling-policy=disable_non_proxied_udp'] : [])],
+    args: ['--start-maximized', '--disable-blink-features=AutomationControlled', ...(proxyOpt ? ['--webrtc-ip-handling-policy=disable_non_proxied_udp'] : []), ...(ls.mode === 'lite' ? ls.browser.extraArgs : [])],
   });
   return { context, type: 'chromium' };
 }
@@ -78,17 +80,19 @@ export async function launchPersistent(profileDir, opts = {}) {
       const locale = opts.locale || (geo && geo.locale) || 'pt-BR';
       const timezone = opts.timezone || (geo && geo.timezone) || undefined;
       if (geo && geo.cc) log('anti-detect: geo do proxy ' + geo.cc + (geo.city ? ' / ' + geo.city : '') + ' -> locale ' + locale + (timezone ? ' · tz ' + timezone : ''));
+      const ls = liteSettings();
       const context = await Camoucat({
         persistent_context: true,
         user_data_dir: profileDir,
         headless,
-        humanize: opts.humanize !== false,   // mouse/teclado como gente (myuri)
+        humanize: opts.humanize !== false && ls.browser.humanize,   // mouse/teclado como gente (myuri) — desligado no modo lite
         disable_coop: true,                   // permite clicar dentro de iframe cross-origin (captcha)
         i_know_what_im_doing: true,           // silencia o LeakWarning do disable_coop
         
         locale,
         ...(timezone ? { timezone } : {}),
         ...(opts.proxy ? { proxy: opts.proxy } : {}),
+        ...(ls.mode === 'lite' ? { viewport: ls.browser.viewport } : {}),
       });
       return { context, type: 'camoucat' };
     }
