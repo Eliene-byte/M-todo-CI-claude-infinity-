@@ -116,6 +116,7 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     }
     ctx = launched.context;
     page = ctx.pages()[0] || await ctx.newPage();
+    if (keepOpen) { sharedBrowser = launched; try { ctx.once('close', () => { if (sharedBrowser && sharedBrowser.context === ctx) sharedBrowser = null; }); } catch {} }
   }
   // a janela nunca fecha sozinha quando keepOpen/shared (o usuario decide)
   const mayClose = !keepOpen && !usingShared;
@@ -272,9 +273,9 @@ export async function runPool(provider, parallel = 1, opts = {}) {
   let idx = 0;
   // modo padrao (claude): UM navegador visivel que troca de conta por cookie, sem fechar abas.
   // Cada conta continua no navegador; o historico/conversas ficam na conta no servidor.
-  const shared = provider === 'claude' && opts.sharedBrowser !== false && !opts.sharedCtx;
-  let sharedCtx = null, sharedPage = null;
-  if (shared) {
+  const shared = provider === 'claude' && opts.sharedBrowser !== false;
+  let sharedCtx = opts.sharedCtx || null, sharedPage = opts.sharedPage || null;
+  if (shared && !sharedCtx) {
     // usa o primeiro proxy fora da geladeira (se todos estiverem, usa o primeiro mesmo)
     let appProxy = null;
     if (opts.proxy !== undefined) appProxy = opts.proxy;
@@ -290,6 +291,8 @@ export async function runPool(provider, parallel = 1, opts = {}) {
     sharedBrowser = launched;
     const onClose = () => { if (sharedBrowser && sharedBrowser.context === sharedCtx) sharedBrowser = null; };
     try { sharedCtx.once('close', onClose); } catch {}
+  } else if (shared && sharedCtx && !sharedPage) {
+    sharedPage = sharedCtx.pages()[0] || await sharedCtx.newPage();
   }
   async function worker() {
     while (idx < accounts.length) {
@@ -297,7 +300,7 @@ export async function runPool(provider, parallel = 1, opts = {}) {
       const r = await runAccount(acc, {
         headless: false, ...opts,
         ...(shared ? { sharedCtx, sharedPage, keepOpen: true } : {}),
-      });
+      }).catch(e => ({ id: acc.id, ok: false, error: String((e && e.message) || e) }));
       results.push(r);
       if (r && r.ok) {
         if (r.name) pool.setName(acc.id, r.name);
