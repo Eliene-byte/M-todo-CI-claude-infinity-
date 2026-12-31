@@ -10,6 +10,7 @@ import { encrypt, decrypt } from './vault.js';
 
 const DIR = () => path.join(process.cwd(), '.m-todo');
 export const SECRET_FILES = ['cloud.json', 'cloud-auth.json', 'proxies.txt', 'extra-domains.txt', 'cookies', 'conversations', 'state.json', 'vault.json'];
+export function sealDir() { return process.cwd(); }
 
 /** Empacota os segredos (state+cookies+conversas) num arquivo unico cifrado. */
 export function packSecrets(passphrase, outFile = null) {
@@ -51,9 +52,9 @@ export function unpackSecrets(passphrase, file = null) {
 }
 
 /** Cifra os arquivos sensiveis "em repouso": cada um vira .enc (e o original some). Com a senha o app le. */
-export function sealConfig(passphrase) {
+export function sealConfig(passphrase, base = null) {
   if (!passphrase) throw new Error('sem passphrase');
-  const dir = DIR();
+  const dir = base || DIR();
   const done = [];
   for (const f of ['cloud.json', 'cloud-auth.json']) {
     const p = path.join(dir, f);
@@ -73,9 +74,9 @@ export function readSealedConfig(file, passphrase) {
   if (!fs.existsSync(p)) return null;
   try {
     const raw = fs.readFileSync(p, 'utf8').trim();
-    // aceita tanto o formato {v,alg,at,data} quanto base64 puro (como o sealConfig grava)
     let enc = raw;
     try { const j = JSON.parse(raw); if (j && typeof j.data === 'string') enc = j.data; } catch {}
-    return JSON.parse(decrypt(enc, passphrase));
-  } catch { return null; }
+    const out = decrypt(enc, passphrase);
+    return JSON.parse(out);
+  } catch (e) { return null; }
 }
