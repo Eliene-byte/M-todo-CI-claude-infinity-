@@ -1,4 +1,4 @@
-// src/core/chatflow.js — envio de mensagem no chat do claude.ai com robustez (usado por task/failover/watch).
+﻿// src/core/chatflow.js — envio de mensagem no chat do claude.ai com robustez (usado por task/failover/watch).
 // Trata os erros comuns do chat:
 //  - composer nao pronto / aba em /new ou /chat/... (espera e clica)
 //  - botao de enviar ausente (fallback Enter)
@@ -7,6 +7,7 @@
 //  - limite/429 (relanca com flag limit -> failover troca de conta e continua)
 //  - erro de rede no meio (relanca retryable -> tenta de novo/troca)
 import { matchExhaustText } from './usage.js';
+import { fast, fastDelay } from './rapid.js';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -33,7 +34,7 @@ export async function ensureComposer(page, { timeoutMs = 45000, log = () => {} }
       if (st.blocked) throw err('Cloudflare/challenge bloqueou o chat', CHAT_ERRORS.CLOUDFLARE, { url: st.url });
       last = st;
     } catch (e) { if (e && e.code === CHAT_ERRORS.CLOUDFLARE) throw e; last = { error: String((e && e.message) || e) }; }
-    await sleep(800);
+    await sleep(fast(800));
   }
   throw err('composer nao apareceu (' + JSON.stringify(last || {}).slice(0, 120) + ')', CHAT_ERRORS.NO_COMPOSER);
 }
@@ -50,8 +51,8 @@ export async function sendMessage(page, text, { log = () => {}, timeoutMs = 4500
   }).catch(() => ({ turnLen: null }));
   const pm = page.locator('.ProseMirror, [contenteditable="true"], textarea[placeholder]').first();
   await pm.click({ timeout: 10000 }).catch(() => {});
-  await page.keyboard.type(text, { delay: 8 + Math.floor(Math.random() * 17) });
-  await sleep(250 + Math.floor(Math.random() * 300));
+  await page.keyboard.type(text, { delay: fastDelay(8, 25) });
+  await sleep(fastDelay(250, 550));
   let via = 'enter';
   const btn = page.locator('button[aria-label="Enviar mensagem"], button[aria-label="Send message"]').first();
   if (await btn.count().catch(() => 0)) {
@@ -70,7 +71,7 @@ export async function sendMessage(page, text, { log = () => {}, timeoutMs = 4500
     }).catch(() => null);
     if (st && st.blocked) throw err('Cloudflare/challenge ao enviar', CHAT_ERRORS.CLOUDFLARE);
     if (st && (st.cleared || st.said)) return { sent: true, via, beforeTurnLen: before ? before.turnLen : null };
-    await sleep(400);
+    await sleep(fast(400));
   }
   throw err('mensagem nao saiu (composer nao limpou e sem bolha)', CHAT_ERRORS.SEND_FAILED);
 }
@@ -114,12 +115,12 @@ export async function waitForResponse(page, { timeoutMs = 240000, minLen = 20, l
         const bodyHit = /limite|limit|usage|resets|esgot|atingiu|too many|exceeded/i.test(turn);
         return { text, sawAnswer: marks.length > 0, stopBtn, bodyHit, bodyTail: body.slice(-200), cleared: true, said: true, has: true, blocked: false, url: location.href, turnLen: turn.length, fullTurn };
       });
-    } catch (e) { await sleep(700); continue; }
+    } catch (e) { await sleep(fast(700)); continue; }
     if (st.bodyHit) { limitHit = true; lastText = st.text || ''; break; }
     // espera o turno NOVO (evita pegar a resposta anterior)
     if (beforeTurnLen !== null && !sawNewTurn) {
       if (typeof st.turnLen === 'number' && st.turnLen !== beforeTurnLen) sawNewTurn = true;
-      await sleep(600); continue;
+      await sleep(fast(600)); continue;
     }
     if (st.sawAnswer) {
       sawAnswer = true;
@@ -132,7 +133,7 @@ export async function waitForResponse(page, { timeoutMs = 240000, minLen = 20, l
       // sem "Claude respondeu" ainda: guarda o texto que apareceu (pode estar em stream)
       if (st.text) lastText = st.text;
     }
-    await sleep(1200);
+    await sleep(fast(1200));
   }
   const st = await page.evaluate(() => ({
     body: (document.body?.innerText || '').slice(-300),
