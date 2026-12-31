@@ -14,6 +14,7 @@ import { launchPersistent, status as adStatus } from '../src/core/antidetect.js'
 import { saveConfig as saveCaptchaConfig, clearConfig as clearCaptchaConfig, status as captchaStatus } from '../src/core/solver.js';
 import { ensureCamoucat, status as camoucatFetchStatus } from '../src/core/camoucat-fetch.js';
 import { setRate, paceStatus, paceConfig } from '../src/core/pace.js';
+import { listCookies, loadCookies, saveCookies, hasCookies } from '../src/core/cookies.js';
 import { runDaemon, daemonStatus, installAutostart, uninstallAutostart, stopDaemon, tailLog as daemonTailLog } from '../src/core/daemon.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,7 +33,8 @@ function usage() {
   console.log('  remove --id ID | status | providers');
   console.log('  rotate [--provider claude] [--parallel 1] [--force]');
   console.log('  login --id ID');
-  console.log('  vault save --pass S | vault load --pass S');
+  console.log('  vault save --pass S | vault load --pass S   (salva pool + cookies das contas cifrados)');
+  console.log('  cookies                                mostra quais contas tem cookie/sessao salva (entra sem e-mail)');
   console.log('  captcha [status|set --provider X --key Y|clear]  opcional/legado - o Claude nao exige mais captcha');
   console.log('  camoucat [status|fetch [--force] [--conns N]]  browser do Camoucat: pula se ja baixado, senao baixa rapido (paralelo+espelho)');
   console.log('  daemon [status|start [--target N] [--interval MIN] [--headless]|install [--autostart] [--task]|uninstall|stop|log|run]  modo continuo em segundo plano (so inicia agora; --autostart p/ iniciar com o Windows)');
@@ -95,9 +97,34 @@ async function main() {
     case 'vault': {
       const sub = argv[1]; const pass = flag('pass');
       if (!pass) throw new Error('--pass obrigatorio');
-      if (sub === 'save') { const s = load(); const p = writeVault({ owner: s.owner, accounts: s.accounts }, pass); out({ ok: true, path: p }); }
-      else if (sub === 'load') { const v = readVault(pass); out({ ok: !!v, vault: v ? { owner: v.owner, accounts: (v.accounts || []).length } : null }); }
+      if (sub === 'save') {
+        const s = load();
+        // leva os cookies de cada conta junto no cofre cifrado
+        const accounts = (s.accounts || []).map(a => { const jar = loadCookies(a.id); return jar ? { ...a, cookies: jar } : a; });
+        const p = writeVault({ owner: s.owner, accounts }, pass);
+        out({ ok: true, path: p, accounts: accounts.length, com_cookie: accounts.filter(a => a.cookies && a.cookies.cookies && a.cookies.cookies.length).length });
+      }
+      else if (sub === 'load') {
+        const v = readVault(pass);
+        if (v && Array.isArray(v.accounts)) {
+          // restaura cookies do cofre que estiverem faltando no disco
+          let restored = 0;
+          for (const a of v.accounts) {
+            if (a && a.id && a.cookies && Array.isArray(a.cookies.cookies) && a.cookies.cookies.length && !hasCookies(a.id)) {
+              if (saveCookies(a.id, a.cookies.cookies, { email: a.email, org: a.org }).ok) restored++;
+            }
+          }
+          if (restored) out({ cookies_restaurados: restored });
+        }
+        out({ ok: !!v, vault: v ? { owner: v.owner, accounts: (v.accounts || []).length, com_cookie: (v.accounts || []).filter(a => a && a.cookies && a.cookies.cookies && a.cookies.cookies.length).length } : null });
+      }
       else console.log('vault save|load --pass S');
+      break;
+    }
+    case 'cookies': {
+      const s = load();
+      const accs = (s.accounts || []).filter(a => a.provider === 'claude' && a.email);
+      out({ total: accs.length, com_cookie: accs.filter(a => hasCookies(a.id)).length, contas: listCookies(accs) });
       break;
     }
     case 'warp': {
