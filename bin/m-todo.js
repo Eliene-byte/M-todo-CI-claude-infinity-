@@ -24,7 +24,7 @@ import path from 'node:path';
 import { resilient, policy, circuitOpen } from '../src/core/resilience.js';
 
 const argv = process.argv.slice(2); const cmd = argv[0];
-const flag = (name) => { const i = argv.indexOf('--' + name); return i >= 0 ? argv[i + 1] : null; };
+const flag = (name) => { const i = argv.indexOf('--' + name); const v = i >= 0 ? argv[i + 1] : null; return (v && !String(v).startsWith('--')) ? v : null; };
 const has = (name) => argv.includes('--' + name);
 
 function usage() {
@@ -45,7 +45,7 @@ function usage() {
   console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, camoucat, pool');
   console.log('  serve [--port 4173]');
   console.log('  gen N [--rate H] [--headless]          gera N contas novas (1-7000) no pool — janela VISIVEL em tempo real por padrao (--headless = segundo plano)');
-  console.log('  auto [--parallel 1] [--gen N] [--rate H]  faz tudo: gera em segundo plano (ate 7000) e ativa no navegador que troca de conta sem fechar abas [--exit p/ fechar ao terminar]');
+  console.log('  auto [--parallel 1] [--gen N] [--rate H] [--headless]  faz tudo: gera (janela visivel em tempo real; --headless = segundo plano) e ativa no navegador que troca de conta sem fechar abas [--exit p/ fechar ao terminar]');
   console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 15, max 20 sem proxy)');
   console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
   console.log('  loop [--parallel 1] [--target N] [--once] [--headless]  roteador infinito: esgotou a conta -> proxima; esgotou todas -> cria mais e volta');
@@ -171,7 +171,25 @@ async function main() {
     }
     case 'remove': { new Pool().remove(flag('id')); out({ removed: true }); break; }
     case 'providers': { out(providers().join('\n')); break; }
-    case 'status': { const s = load(); out({ accounts: s.accounts || [], cursor: s.cursor || 0, conversation: s.conversation || null, events: (s.events || []).slice(-10), owner: s.owner || null, target: s.target || null, pace: paceStatus() }); break; }
+    case 'status': {
+      const s = load();
+      const accs = s.accounts || [];
+      const now = Date.now();
+      const claudeAccs = accs.filter(a => a.provider === 'claude' && a.email);
+      out({
+        accounts: accs, cursor: s.cursor || 0, conversation: s.conversation || null,
+        events: (s.events || []).slice(-10), owner: s.owner || null, target: s.target || null,
+        resumo: {
+          total: claudeAccs.length,
+          ativas: claudeAccs.filter(a => a.active).length,
+          esgotadas: claudeAccs.filter(a => a.exhausted && (!a.exhaustedUntil || Date.parse(a.exhaustedUntil) > now)).length,
+          em_geladeira: claudeAccs.filter(a => a.coolUntil && Date.parse(a.coolUntil) > now).length,
+          disponiveis: claudeAccs.filter(a => (!a.exhausted || (a.exhaustedUntil && Date.parse(a.exhaustedUntil) <= now)) && !(a.coolUntil && Date.parse(a.coolUntil) > now)).length,
+        },
+        pace: paceStatus(),
+      });
+      break;
+    }
     case 'login': {
       const acc = new Pool().get(flag('id')); if (!acc) throw new Error('conta nao encontrada');
       const r = await runAccount(acc); out(r); break;
@@ -251,7 +269,6 @@ async function main() {
       break;
     }
     case 'auto': {
-      const { hasVault } = await import('../src/core/vault.js');
       const { spawnSync } = await import('node:child_process');
       let s = load();
       if (!s.accounts || !s.accounts.length) {
@@ -333,13 +350,15 @@ async function main() {
       const target = flag('target') ? parseInt(flag('target'), 10) : undefined;
       const intervalMin = Number(flag('interval') || 0) || undefined;
       const headless = has('headless');
-      if (sub === 'run' || sub === 'start') {
+      if (sub === 'run') {
+        // foreground (mostra logs no terminal)
         await runDaemon({ target, intervalMin, headless, once: has('once'), cycles: flag('cycles') });
         break;
       }
       if (sub === 'stop') { out(stopDaemon()); break; }
       if (sub === 'status') { out(daemonStatus()); break; }
       if (sub === 'install' || sub === 'start') {
+        // start/install: sobe o daemon em segundo plano (destacado) e devolve na hora
         out(installAutostart({ target, intervalMin, headless, task: has('task'), autostart: has('autostart'), startNow: !has('no-start') }));
         break;
       }
