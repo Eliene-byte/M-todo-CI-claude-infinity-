@@ -10,6 +10,9 @@ function stripHtml(html) {
     .replace(/<\/(p|div|tr|li|h\d)>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
+    .replace(/&aacute;/gi, 'á').replace(/&agrave;/gi, 'à').replace(/&acirc;/gi, 'â').replace(/&atilde;/gi, 'ã')
+    .replace(/&eacute;/gi, 'é').replace(/&ecirc;/gi, 'ê').replace(/&iacute;/gi, 'í').replace(/&oacute;/gi, 'ó')
+    .replace(/&ocirc;/gi, 'ô').replace(/&otilde;/gi, 'õ').replace(/&uacute;/gi, 'ú').replace(/&ccedil;/gi, 'ç')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
@@ -24,16 +27,18 @@ function pickCode(text) {
   const t = String(text || '');
   // tira URLs para nao confundir numeros do token com codigo
   const clean = t.replace(/https?:\/\/[^\s"'<>]+/gi, ' ');
-  const patterns = [
-    /(?:c[oó]digo|code|verifica(?:r|ção|tion)|pin|otp|token)[^\dA-Za-z]{0,40}([A-Z0-9]{4,8})\b/i,
-    /\b(?:codigo|código|code|verification code|seu código|your code|use o código|use this code)[^0-9]{0,60}(\d{4,8})\b/i,
-    /\b(\d{6})\b/,
-  ];
-  for (const re of patterns) {
-    const m = clean.match(re);
-    if (m && m[1]) return m[1];
+  // codigo numerico, inclusive com espaco/hifen no meio (ex.: "730 155" ou "482-913")
+  const numLabel = clean.match(/(?:c[oó]digo|código|code|verifica(?:r|ção|tion)|pin|otp)[^\dA-Za-z]{1,40}(\d(?:[ -]?\d){3,8})\b/i);
+  if (numLabel && numLabel[1]) {
+    const only = numLabel[1].replace(/[ -]/g, '');
+    if (only.length >= 4 && only.length <= 8) return only;
   }
-  return null;
+  // codigo alfanumerico rotulado (precisa ter ao menos um digito para nao pegar a palavra "code")
+  const alnum = clean.match(/(?:c[oó]digo|código|code|verifica(?:r|ção|tion)|pin|otp|token)[^\dA-Za-z]{1,40}(?=[A-Za-z0-9]*\d)([A-Za-z0-9]{4,8})\b/i);
+  if (alnum && alnum[1]) return alnum[1];
+  // fallback: qualquer numero de 6 digitos isolado
+  const six = clean.match(/\b(\d{6})\b/);
+  return six ? six[1] : null;
 }
 
 function pickLinks(html) {
