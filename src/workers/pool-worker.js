@@ -118,7 +118,7 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
       if (usingShared) {
         // troca a sessao DENTRO do mesmo navegador/aba: limpa cookies, injeta os da conta e recarrega /chat
         step('3/5', 'trocando sessao no navegador pelos cookies salvos (sem e-mail)');
-        const sw = await switchAccount(page, ctx, account.id, { log: (m) => step('3/5', m) }).catch(() => null);
+        const sw = await switchAccount(page, ctx, account.id, { log: (m) => step('3/5', m), org: account.org || null }).catch(() => null);
         if (sw && sw.ok) {
           const saved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: sw.org }).catch(() => null);
           step('5/5', 'conta ativa no navegador por cookie (org ' + String(sw.org).slice(0, 8) + '…)' + (saved && saved.ok ? ' · cookie renovado' : ''));
@@ -254,13 +254,18 @@ export async function runPool(provider, parallel = 1, opts = {}) {
       if (r && r.ok) {
         if (r.name) pool.setName(acc.id, r.name);
         if (acc.fresh) pool.markWarmed(acc.id);
+        pool.markOk(acc.id);
         pool.markActive(acc.id, r.org || null);
         // se o runAccount detectou esgotamento mesmo entrando, marca esgotada
         if (r.exhausted) pool.markExhausted(acc.id, r.exhaustedReason || 'limite');
       } else if (r && r.exhausted) {
         pool.markExhausted(acc.id, r.exhaustedReason || 'limite');
         warn('conta ' + (acc.email || acc.id) + ' marcada como ESGOTADA — rotacao vai pular ela');
-      } else pool.markFailed(acc.id);
+      } else {
+        // falha transitoria: NAO joga a conta pra "failed" de vez; guarda motivo e conta 3x -> geladeira 15min
+        pool.markFailed(acc.id, { soft: true, reason: (r && (r.error || r.reason)) || 'falha' });
+        warn('falha transitoria em ' + (acc.email || acc.id) + ' (cookie preservado)' + (r && r.windowKept ? ' — janela mantida' : ''));
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.min(parallel, accounts.length) }, worker));
