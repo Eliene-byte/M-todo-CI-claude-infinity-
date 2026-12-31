@@ -13,6 +13,7 @@ import { domainsStatus } from '../src/core/domains.js';
 import { routerStep, startRouter } from '../src/core/router-pool.js';
 import * as cloud from '../src/core/cloudstore.js';
 import * as cloudAuth from '../src/core/cloudauth.js';
+import * as lite from '../src/core/lite.js';
 import { syncConversations, listConversations } from '../src/core/conversations.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +55,7 @@ function usage() {
   console.log('  loop [--parallel 1] [--target N] [--once] [--headless]  roteador por ONDA: esgotou a conta -> proxima; onda esgotou -> cria onda nova com N contas novas');
   console.log('  task "pergunta" [--provider claude]    manda a tarefa no claude.ai; se o limite acabar no meio, troca de conta e CONTINUA (contingencia)');
   console.log('  watch [--interval MS] [--max N]        MONITORA a aba em uso: se o limite acabar na tela, marca a conta, troca para a proxima e continua (sem fechar aba)');
+  console.log('  lite [on|off|status]                   modo economia p/ notebook fraco (1 browser, sem humanize, menos CPU)');
   console.log('  conversas sync [--id ID] | conversas list   salva as conversas das contas localmente (.m-todo/conversations)');
   console.log('  cloud login [--client-id ID]           login com DISCORD (OAuth2 user, sem bot): abre o navegador e autoriza (scope identify)');
   console.log('  cloud login-status | cloud dir [--dir PASTA]   quem esta logado / pasta de nuvem do backup (OneDrive/Drive/Dropbox)');
@@ -158,6 +160,12 @@ async function main() {
         break;
       }
       console.log('conversas list | conversas sync [--id ID]');
+      break;
+    }
+    case 'lite': {
+      const sub = argv[1] || 'status';
+      if (sub === 'on' || sub === 'off') out({ ok: true, ...lite.setMode(sub), settings: lite.settings() });
+      else out(lite.settings());
       break;
     }
     case 'watch': {
@@ -432,7 +440,9 @@ async function main() {
       let r = [];
       try {
         // navegador unico visivel: troca de conta por cookie dentro dele, sem fechar aba
-        r = await runPool('claude', Number(flag('parallel') || 1), { keepOpenOnFail: true, caveman: !has('no-caveman'), ...(waveId ? { waveId } : {}) });
+        // modo lite: paralelo forcado para 1 (menos CPU/RAM) e pacing intacto
+        const par = lite.isLite() ? 1 : Number(flag('parallel') || 1);
+        r = await runPool('claude', par, { keepOpenOnFail: true, caveman: !has('no-caveman'), ...(waveId ? { waveId } : {}) });
       } catch (e) {
         console.error('auto: rotacao falhou: ' + String((e && e.message) || e));
       }
