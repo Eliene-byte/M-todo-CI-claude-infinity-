@@ -4,6 +4,7 @@
 import { Pool } from './pool.js';
 import { gotoClaude } from '../connectors/claude.js';
 import { newestMessage } from './inbox.js';
+import { paceWait } from './pace.js';
 
 const INBOX = 'https://inboxzu.com/mail';
 const NAMES = 'https://inboxzu.com/assets/js/names.js?v=1795804434';
@@ -26,6 +27,8 @@ async function names() {
 function clean(name) {
   return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
 }
+
+// (sem mudanca de nome: o Claude usa o nome padrao da conta, direto do e-mail)
 
 export async function newEmail() {
   const { first, last } = await names();
@@ -76,7 +79,7 @@ export async function sendMagicLink(page, email, log) {
  * (preenchendo slot vazio primeiro). Captcha nao e mais exigido; se aparecer, e tratado sem travar.
  * Erro numa conta nao derruba o lote: registra, tenta de novo, respeita o teto de tentativas.
  */
-export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3 } = {}) {
+export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3, pace = true } = {}) {
   const want = Math.max(1, Math.min(60, parseInt(target, 10) || 1));
   const pool = addToPool ? new Pool() : null;
   const count = () => (pool ? pool.readyCount('claude') : out.length);
@@ -93,6 +96,8 @@ export async function createAccounts(page, target, { addToPool = true, log = con
     const n = count() + 1;
     const tag = '[' + n + '/' + want + ']';
     try {
+      // ritmo anti-ban antes de cada disparo (teto por hora + espacamento com jitter)
+      if (pace) await paceWait('gen', { log: (m) => log && log(m) });
       const email = await newEmail();
       let magic = null;
       let lastErr = null;
@@ -101,12 +106,12 @@ export async function createAccounts(page, target, { addToPool = true, log = con
           await sendMagicLink(page, email, (m) => log && log(m));
           // Claude nao exige mais captcha - segue direto para pegar o e-mail
         } catch (e) { lastErr = e; }
-        let wait = 1500;
-        for (let w = 0; w < 12; w++) {
+        let wait = 700;
+        for (let w = 0; w < 18; w++) {
           magic = await newestLink(email);
           if (magic) break;
           await sleep(wait);
-          wait = Math.min(Math.round(wait * 1.6), 8000);
+          wait = Math.min(Math.round(wait * 1.45), 4000);
         }
         if (magic) break;
       }
