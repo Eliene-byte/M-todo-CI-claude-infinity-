@@ -35,11 +35,12 @@ if errorlevel 1 (
   exit /b 1
 )
 echo [3/3] Camoucat + gerando contas e abrindo (visivel)...
-node bin\m-todo.js camoucat status
 cd /d "%SRC%"
+node bin\m-todo.js camoucat status
 node bin\m-todo.js auto --parallel 1
+set "RC=%ERRORLEVEL%"
 echo.
-if errorlevel 1 ( echo   o app terminou com erro - veja a mensagem acima. ) else ( echo   fim. )
+if not "%RC%"=="0" ( echo   o app terminou com erro - veja a mensagem acima. ) else ( echo   fim. )
 echo.
 pause
 exit /b
