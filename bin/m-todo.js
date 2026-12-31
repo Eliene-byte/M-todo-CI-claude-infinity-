@@ -12,6 +12,7 @@ import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
 import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
 import { saveConfig as saveCaptchaConfig, clearConfig as clearCaptchaConfig, status as captchaStatus } from '../src/core/solver.js';
+import { ensureCamoucat, status as camoucatFetchStatus } from '../src/core/camoucat-fetch.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resilient, policy, circuitOpen } from '../src/core/resilience.js';
@@ -31,7 +32,8 @@ function usage() {
   console.log('  login --id ID');
   console.log('  vault save --pass S | vault load --pass S');
   console.log('  captcha [status|set --provider X --key Y|clear]  captcha automatico (capsolver/2captcha/anticaptcha)');
-  console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, pool');
+  console.log('  camoucat [status|fetch [--force] [--conns N]]  browser do Camoucat: pula se ja baixado, senao baixa rapido (paralelo+espelho)');
+  console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, camoucat, pool');
   console.log('  serve [--port 4173]');
   console.log('  gen N                                  gera N contas novas (1-60) no pool');
   console.log('  auto [--parallel 1] [--gen 5]           faz tudo: wizard se faltar, gera contas, abre visivel');
@@ -164,6 +166,18 @@ async function main() {
       else if (!http.status) checks.veredito = 'sem conexao com claude.ai — verifique internet/DNS/WARP';
       else checks.veredito = 'claude.ai acessivel (HTTP ' + http.status + ') — se o browser mostrar ERR_BLOCKED_BY_RESPONSE, apague .m-todo/profiles e tente de novo';
       out(checks);
+      break;
+    }
+    case 'camoucat': {
+      const sub = argv[1] || 'status';
+      if (sub === 'status') { out(camoucatFetchStatus()); break; }
+      if (sub === 'fetch') {
+        const conns = Math.max(1, Math.min(32, parseInt(flag('conns') || '16', 10) || 16));
+        const r = await ensureCamoucat({ force: has('force'), conns, log: (m) => console.log(m), classic: true });
+        out(r);
+        break;
+      }
+      console.log('camoucat status | camoucat fetch [--force] [--conns 16]');
       break;
     }
     case 'captcha': {
