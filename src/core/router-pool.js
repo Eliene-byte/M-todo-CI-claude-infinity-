@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 export async function routerStep({ provider = 'claude', parallel = 1, target = null, caveman = true, headless = false, log = console.log, genOpts = {}, poolOpts = {}, run = null } = {}) {
   const pool = new Pool();
   const tgt = Math.max(1, Math.min(7000, parseInt(target || pool.state.target || pool.state.total || 20, 10) || 20));
-  const out = { rotated: [], generated: 0, exhausted: 0, available: 0 };
+  const out = { rotated: [], generated: 0, exhausted: 0, available: 0, waitMs: 0 };
 
   // 1) tenta as contas disponiveis
   let avail = pool.available(provider).filter(a => a.email);
@@ -48,7 +48,11 @@ export async function routerStep({ provider = 'claude', parallel = 1, target = n
   const totalReal = pool.byProvider(provider).filter(a => a.email).length;
   const transientOnly = out.available === 0 && exhaustedReal < totalReal;
   if (transientOnly) {
-    log('  ⟳ rodada: contas temporariamente fora (geladeira/falha transitoria) — aguardando esfriar, sem gerar mais');
+    // espera o menor coolUntil vencer (ou 60s) — evita loop apertado
+    const now = Date.now();
+    const cools = pool.byProvider(provider).filter(a => a.coolUntil && Date.parse(a.coolUntil) > now).map(a => Date.parse(a.coolUntil) - now);
+    out.waitMs = cools.length ? Math.max(5000, Math.min(Math.min(...cools), 60 * 60 * 1000)) : 60000;
+    log('  ⟳ rodada: contas temporariamente fora (geladeira/falha transitoria) — aguardando ' + Math.ceil(out.waitMs / 1000) + 's para esfriar, sem gerar mais');
   } else if (out.available === 0) {
     // quantas contas tem no pool (com ou sem email) e quantas vagas o alvo ainda permite
     const totalSlots = pool.byProvider(provider).length;
@@ -86,7 +90,10 @@ export function startRouter({ provider = 'claude', parallel = 1, target = null, 
       try {
         const r = await routerStep({ provider, parallel, target, caveman, headless, log, run });
         log('  rodada ' + n + ': rotacionadas=' + r.rotated.length + ' esgotadas=' + r.exhausted + ' criadas=' + r.generated + ' disponiveis=' + r.available + ' (' + ((Date.now() - t0) / 1000).toFixed(0) + 's)');
-        if (!stopped && intervalMs > 0) await sleep(intervalMs);
+        // sem progresso (nada rotacionado, nada criado): espera — nunca fica em loop apertado
+        const noProgress = (r.rotated || []).length === 0 && !r.generated;
+        const wait = Math.max(intervalMs || 0, r.waitMs || 0, noProgress ? 10000 : 0);
+        if (!stopped && wait > 0) await sleep(wait);
       } catch (e) {
         log('  rodada ' + n + ' falhou: ' + String((e && e.message) || e).slice(0, 160));
         if (!stopped) await sleep(Math.min(Math.max(intervalMs, 5000), 30000));
