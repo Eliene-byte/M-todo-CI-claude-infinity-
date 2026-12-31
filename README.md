@@ -56,6 +56,21 @@ node bin/m-todo.js vault save --pass S     # cofre cifrado inclui os cookies
 - O alvo do pool agora vai ate **7000 contas** (wizard, `--gen N`, `auto`, `daemon --target N`).
 - `daemon start --target 7000` mantem a criacao/ativacao em segundo plano respeitando o teto anti-ban (`rate`, padrao 15/h, max 20/h).
 
+## Rotacao automatica: esgotou a conta -> proxima; esgotou todas -> cria mais
+
+- `node bin/m-todo.js loop` (ou `daemon start`, que usa o mesmo roteador) roda o ciclo infinito:
+  1. usa as contas **disponiveis** (pula as que esgotaram);
+  2. quando uma conta **esgota o uso** (limite do Claude), ela e detectada (`src/core/usage.js`:
+     texto de limite no DOM + 429/403 + API de uso) e marcada `exhausted` (geladeira de 4h30) —
+     na proxima volta o roteador pega a proxima conta;
+  3. quando **todas** as contas esgotaram/indisponiveis, o roteador **cria mais contas** (respeitando
+     o teto anti-ban do `pace`) e volta a rotacionar.
+- `m-todo status` / `/api/state` mostram `exhausted`/`exhaustedUntil`/`exhaustedReason` por conta;
+  `state.json` ganha `target` como alvo do pool (o roteador gera ate o alvo ou pelo menos +1 quando
+  zera).
+- Flags do `loop`: `--parallel N`, `--target N`, `--headless`, `--once` (uma rodada e sai),
+  `--interval S` (pausa entre rodadas), `--no-caveman`. `Ctrl+C` para o laco.
+
 ## Modo turbo 80/h com proxies (anti-ban por IP)
 
 O gargalo real do rate-limit e o **IP**. Com um IP so o teto seguro e 15/h (max 20/h). Com uma
