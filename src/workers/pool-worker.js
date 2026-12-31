@@ -10,6 +10,7 @@ import { resolve as resolveCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 import { paceWait } from '../core/pace.js';
 import { listProxies, proxyForBucket, proxyIndexOf, recordProxyBan, recordProxyOk } from '../core/proxies.js';
+import { checkAccountExhausted } from '../core/usage.js';
 import { restoreCookies, saveCookiesFromContext, hasCookies, switchAccount } from '../core/cookies.js';
 
 const require = createRequire(import.meta.url);
@@ -66,7 +67,7 @@ export function waitForSharedClose() {
   });
 }
 
-export async function runAccount(account, { headless = false, ask = true, keepOpenOnFail = true, keepOpen = false, captchaTimeoutMs = 0, acceptTimeoutMs = 0, pace = true, caveman = true, cavemanTimeoutMs = 45000, name = null, sharedCtx = null, sharedPage = null } = {}) {
+export async function runAccount(account, { headless = false, ask = true, keepOpenOnFail = true, keepOpen = false, captchaTimeoutMs = 0, acceptTimeoutMs = 0, pace = true, caveman = true, cavemanTimeoutMs = 45000, name = null, sharedCtx = null, sharedPage = null, skipExhausted = true } = {}) {
   const conn = getConnector(account.provider);
   const t0 = Date.now();
   step('1/5', 'conta: ' + (account.email || account.id));
@@ -103,6 +104,12 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
   page.on('console', msg => { if (/gateway|cloudflare|warp/i.test(msg.text())) warn('page: ' + msg.text().slice(0, 120)); });
 
   try {
+    // 0) conta ESGOTADA ainda na geladeira: nao tenta de novo (volta sozinha depois do cooldown)
+    if (skipExhausted && account.exhausted && (!account.exhaustedUntil || Date.parse(account.exhaustedUntil) > Date.now())) {
+      if (mayClose) await ctx.close().catch(() => {});
+      return { id: account.id, provider: 'claude', ok: false, skipped: true, exhausted: true, exhaustedReason: account.exhaustedReason || 'limite', ms: Date.now() - t0 };
+    }
+
     // 1) tenta entrar pelos cookies salvos ANTES de qualquer e-mail (funciona mesmo com a caixa de e-mail fora)
     if (account.provider === 'claude' && hasCookies(account.id)) {
       if (usingShared) {
@@ -112,6 +119,12 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
         if (sw && sw.ok) {
           const saved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: sw.org }).catch(() => null);
           step('5/5', 'conta ativa no navegador por cookie (org ' + String(sw.org).slice(0, 8) + '…)' + (saved && saved.ok ? ' · cookie renovado' : ''));
+          // a conta pode ter esgotado o uso — confere antes de dizer que ta ok
+          const ex = await checkAccountExhausted(page, sw.org).catch(() => ({ exhausted: false }));
+          if (ex.exhausted) {
+            warn('conta ' + (account.email || account.id) + ' ESGOTOU (' + ex.reason + ') — vai para a geladeira e o roteador troca para a proxima');
+            return { id: account.id, provider: 'claude', ok: false, exhausted: true, exhaustedReason: ex.reason, org: sw.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
+          }
           return { id: account.id, provider: 'claude', ok: true, org: sw.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
         }
         step('3/5', 'cookie expirou — renovando por e-mail na mesma aba');
@@ -123,6 +136,12 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
           if (ck && ck.ok) {
             const saved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: ck.org }).catch(() => null);
             step('5/5', 'conta ativa por cookie (org ' + String(ck.org).slice(0, 8) + '…)' + (saved && saved.ok ? ' · cookie renovado' : ''));
+            const ex = await checkAccountExhausted(page, ck.org).catch(() => ({ exhausted: false }));
+            if (ex.exhausted) {
+              warn('conta ' + (account.email || account.id) + ' ESGOTOU (' + ex.reason + ') — indo para a proxima');
+              if (mayClose && !keepOpenOnFail) await ctx.close().catch(() => {});
+              return { id: account.id, provider: 'claude', ok: false, exhausted: true, exhaustedReason: ex.reason, org: ck.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
+            }
             if (mayClose && !keepOpenOnFail) await ctx.close().catch(() => {});
             return { id: account.id, provider: 'claude', ok: true, org: ck.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
           }
@@ -177,9 +196,12 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
         if (ban) warn('proxy ip#' + bucket + ' marcado como queimado (' + ban.banned + 'x) — geladeira por ' + ban.coolHours + 'h');
       }
     }
-    step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' + (r.name ? ' · nome ' + r.name : '') + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : '') + (ckSaved && ckSaved.ok ? ' · cookie salvo (' + ckSaved.count + ')' : '') : 'nao ativou');
+    // confere se a conta esgotou o uso (limite do Claude) antes de considerar ativa
+    let ex = { exhausted: false };
+    if (r.ok) ex = await checkAccountExhausted(page, r.org).catch(() => ({ exhausted: false }));
+    step('5/5', r.ok ? (ex.exhausted ? 'conta ESGOTOU (limite) — vai para a geladeira' : 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' + (r.name ? ' · nome ' + r.name : '') + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : '') + (ckSaved && ckSaved.ok ? ' · cookie salvo (' + ckSaved.count + ')' : '')) : 'nao ativou');
     if (mayClose && (r.ok && !keepOpen || !keepOpenOnFail)) await ctx.close().catch(() => {});
-    return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null, cookies: ckSaved, warmed: warmup };
+    return { id: account.id, provider: 'claude', ok: !!r.ok && !ex.exhausted, exhausted: !!ex.exhausted, exhaustedReason: ex.reason || null, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null, cookies: ckSaved, warmed: warmup };
   } catch (e) {
     warn('falhou: ' + String(e.message || e).slice(0, 120));
     if (proxies.length && !usingShared && /recusado|403|bloquei|cloudflare|challenge|acesso negado|forbidden/i.test(String(e.message || e))) {
@@ -198,8 +220,9 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
 
 export async function runPool(provider, parallel = 1, opts = {}) {
   const pool = new Pool();
-  const accounts = pool.byProvider(provider).filter(a => a.email);
-  if (!accounts.length) { warn('nenhuma conta com e-mail no pool — rode: m-todo add ...'); return []; }
+  // so usa contas disponiveis (pula as ESGOTADAS que ainda estao na geladeira)
+  const accounts = pool.available(provider).filter(a => a.email);
+  if (!accounts.length) { warn('nenhuma conta disponivel (todas esgotadas/em geladeira) — rode m-todo gen para criar mais'); return []; }
   const results = [];
   let idx = 0;
   // modo padrao (claude): UM navegador visivel que troca de conta por cookie, sem fechar abas.
@@ -228,6 +251,11 @@ export async function runPool(provider, parallel = 1, opts = {}) {
         if (r.name) pool.setName(acc.id, r.name);
         if (acc.fresh) pool.markWarmed(acc.id);
         pool.markActive(acc.id, r.org || null);
+        // se o runAccount detectou esgotamento mesmo entrando, marca esgotada
+        if (r.exhausted) pool.markExhausted(acc.id, r.exhaustedReason || 'limite');
+      } else if (r && r.exhausted) {
+        pool.markExhausted(acc.id, r.exhaustedReason || 'limite');
+        warn('conta ' + (acc.email || acc.id) + ' marcada como ESGOTADA — rotacao vai pular ela');
       } else pool.markFailed(acc.id);
     }
   }
