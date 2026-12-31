@@ -241,7 +241,7 @@ async function main() {
     }
     case 'farm': {
       const sub = argv[1] || 'start';
-      const batch = Math.max(1, Math.min(100, parseInt(flag('batch') || '5', 10) || 5));
+      const batch = Math.max(1, Math.min(100, parseInt(flag('batch') || '20', 10) || 20));
       const headless = !has('visible') && !has('window');
       if (sub === 'run') { await farm.runFarm({ root: process.cwd(), batch, headless, log: (m) => console.log(m) }); break; }
       if (sub === 'stop') { out(farm.stopFarm()); break; }
