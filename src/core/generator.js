@@ -6,6 +6,7 @@ import { Pool } from './pool.js';
 import { gotoClaude, submitEmailAndWait } from '../connectors/claude.js';
 import { newestMessage } from './inbox.js';
 import { paceWait } from './pace.js';
+import * as progress from './progress.js';
 import { listProxies, coolingBuckets, freeBuckets } from './proxies.js';
 import { launchPersistent } from './antidetect.js';
 import { pickDomain, extraDomains } from './domains.js';
@@ -193,6 +194,7 @@ export async function createAccounts(page, target, { addToPool = true, log = con
     attempts++;
     const n = count() + 1;
     const tag = '[' + n + '/' + want + ']';
+    if (log) { try { log('  ' + progress.line(n - 1, want, 'criando contas')); } catch {} }
     try {
       // ritmo anti-ban antes de cada disparo (teto por hora POR IP + espacamento com jitter)
       // com proxies: escolhe o IP com vaga mais cedo e dispara pelo browser daquele proxy
