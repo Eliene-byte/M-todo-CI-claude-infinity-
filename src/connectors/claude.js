@@ -3,7 +3,6 @@
 // em nova aba -> confirma o login (ou captura o codigo exibido em [data-link-code]) -> cola o
 // codigo no campo #code da tela de login (data-step="code") -> clica verificar -> aceita tudo -> /chat + org
 import { randomUUID } from 'node:crypto';
-import { resolve as resolveCaptcha, installCaptchaHook, hasCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 
 const ORGS = '/api/organizations';
@@ -315,10 +314,26 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
       // cookies primeiro (nao bloqueiam)
       b = clickRe(/^aceitar todos os cookies$|^accept all cookies$|^aceitar tudo$|^accept all$|^aceitar todos$|^allow all$|^aceitar e continuar$|^accept and continue$/i);
       if (b) return { action: 'cookies:' + b };
-      // tela de termos "Vamos criar sua conta"
+      // tela de termos "Vamos criar sua conta" (form data-testid="onboarding-legal-form")
       if (/Vamos criar sua conta|Let.s create your account|Create your account|Crie sua conta/i.test(body)) {
-        const cb = [...document.querySelectorAll('input[type=checkbox]')].filter(x => vis(x) && enabled(x)).find(x => !x.checked);
-        if (cb) { cb.click(); return { action: 'check' }; }
+        const boxes = [...document.querySelectorAll('input[type=checkbox]')].filter(x => vis(x) && enabled(x));
+        const missing = boxes.filter(x => !x.checked);
+        if (missing.length) {
+          for (const cb of missing) {
+            // clica no label (o <cds-checkbox> escuta o clique do label, nao so do input)
+            try { (cb.closest('label') || cb.closest('cds-checkbox') || cb).click(); } catch {}
+            if (!cb.checked) {
+              // fallback: marca via setter nativo + eventos (React controlado)
+              try {
+                const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'checked').set;
+                set.call(cb, true);
+                cb.dispatchEvent(new Event('input', { bubbles: true }));
+                cb.dispatchEvent(new Event('change', { bubbles: true }));
+              } catch {}
+            }
+          }
+          return { action: 'check', checked: boxes.filter(x => x.checked).length, total: boxes.length };
+        }
         b = clickRe(/^criar conta$|^create account$/i);
         if (b) return { action: 'create:' + b };
       }
@@ -327,13 +342,19 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
       if (b) return { action: 'onboard:' + b };
       b = clickRe(/^(Configurar depois|Set up later|Do this later|Agora n[a\u00e3]o|Maybe later|Not now)$/i);
       if (b) return { action: 'later:' + b };
-      // qualquer checkbox visivel desmarcado (termos, marketing) -> marca
+      // qualquer checkbox visivel desmarcado (termos, marketing) -> marca pelo label
       const cbs = [...document.querySelectorAll('input[type=checkbox]')].filter(x => vis(x) && enabled(x) && !x.checked);
-      if (cbs.length) { cbs[0].click(); return { action: 'check' }; }
-      // switch (ex.: compartilhar dados)
+      if (cbs.length) {
+        for (const cb of cbs) { try { (cb.closest('label') || cb).click(); } catch {} }
+        return { action: 'check' };
+      }
+      // switch (ex.: compartilhar dados) - desliga no maximo 2x para nao ficar alternando
       const sw = document.querySelector('[role=switch]');
-      if (sw && vis(sw)) {
-        if (sw.getAttribute('aria-checked') === 'true') { sw.click(); return { action: 'switch-off' }; }
+      if (sw && vis(sw) && sw.getAttribute('aria-checked') === 'true') {
+        window.__mtodo_sw = window.__mtodo_sw || {};
+        const key = (sw.getAttribute('aria-label') || sw.getAttribute('data-testid') || sw.id || 'sw');
+        window.__mtodo_sw[key] = (window.__mtodo_sw[key] || 0) + 1;
+        if (window.__mtodo_sw[key] <= 2) { sw.click(); return { action: 'switch-off' }; }
       }
       b = clickRe(/^(Pular|Skip|Pular por agora|Skip for now)$/i);
       if (b) return { action: 'skip:' + b };
@@ -520,7 +541,6 @@ export async function login(page, account, opts = {}) {
   const email = account.email;
   if (!email) throw new Error('conta sem e-mail');
 
-  await installCaptchaHook(page);
   await gotoClaude(page, '/login', onStep);
   onStep('abrindo /login');
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
@@ -543,13 +563,8 @@ export async function login(page, account, opts = {}) {
     { timeout: 30000 }
   ).catch(() => {});
 
-  // captcha nao e mais obrigatorio: se nao houver widget na tela, segue direto.
-  // Se aparecer, tenta auto (somente se houver servico configurado) e nunca trava o fluxo.
-  if (await hasCaptcha(page)) {
-    const cap = await resolveCaptcha(page, { log: (m) => onStep(m.trim()), timeoutMs: opts.captchaTimeoutMs || 45000 }).catch(() => ({ ok: false, how: 'erro' }));
-    if (cap.ok) onStep(cap.how === 'auto' ? 'captcha resolvido automaticamente' : 'captcha resolvido');
-    else onStep('captcha presente mas nao resolvido - seguindo o fluxo');
-  }
+  // O Claude nao exige mais captcha: o widget hCaptcha pode existir invisivel no DOM,
+  // entao NAO espera nenhuma resolucao - segue direto para a tela de confirmacao.
 
   // espera "Confira seu e-mail" (data-step sent/code ativo) — e aborta cedo em erro de e-mail invalido
   const t0 = Date.now();
