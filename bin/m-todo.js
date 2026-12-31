@@ -463,7 +463,9 @@ async function main() {
         setSharedBrowser(app);
       }
       const appCtx = app.context;
-      const appPage = appCtx.pages()[0] || await appCtx.newPage();
+      // ABA DE TRABALHO separada: a aba que o usuario esta vendo (pages()[0]) NAO e' navegada nem fechada
+      const userPage = appCtx.pages()[0];
+      const appPage = await appCtx.newPage();
       const appLaunch = async () => ({ page: appPage, ctx: appCtx, bucket: 0 });
       if (reuse) {
         if (have < want) {
