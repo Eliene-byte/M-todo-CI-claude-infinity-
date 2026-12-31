@@ -15,7 +15,7 @@ import { runAccount } from '../workers/pool-worker.js';
 import { launchPersistent } from './antidetect.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const clampTarget = (n) => Math.max(1, Math.min(60, parseInt(n, 10) || 20));
+const clampTarget = (n) => Math.max(1, Math.min(7000, parseInt(n, 10) || 20));
 const clampInterval = (n) => Math.max(5, Math.min(720, parseInt(n, 10) || 45));
 
 export function daemonPaths(root = process.cwd()) {
