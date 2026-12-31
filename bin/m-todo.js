@@ -57,7 +57,7 @@ async function main() {
     }
     case 'remove': { new Pool().remove(flag('id')); out({ removed: true }); break; }
     case 'providers': { out(providers().join('\n')); break; }
-    case 'status': { const s = load(); out({ accounts: s.accounts, cursor: s.cursor, conversation: s.conversation, events: s.events.slice(-10), owner: s.owner || null }); break; }
+    case 'status': { const s = load(); out({ accounts: s.accounts || [], cursor: s.cursor || 0, conversation: s.conversation || null, events: (s.events || []).slice(-10), owner: s.owner || null, target: s.target || null }); break; }
     case 'login': {
       const acc = new Pool().get(flag('id')); if (!acc) throw new Error('conta nao encontrada');
       const r = await runAccount(acc); out(r); break;
@@ -113,29 +113,41 @@ async function main() {
       let s = load();
       if (!s.accounts || !s.accounts.length) {
         out({ step: 'wizard', reason: 'sem cofre/pool' });
-        spawnSync(process.execPath, [fileURLToPath(new URL('./m-todo-wizard.js', import.meta.url))], { stdio: 'inherit' });
+        const wz = spawnSync(process.execPath, [fileURLToPath(new URL('./m-todo-wizard.js', import.meta.url))], { stdio: 'inherit' });
+        if (wz.error) { console.error('wizard: ' + String(wz.error.message || wz.error)); console.error('  rode: node bin\\m-todo.js wizard'); return; }
+        if (wz.status !== 0) { console.error('wizard nao concluiu (codigo ' + wz.status + ') — nada foi gerado'); console.error('  rode de novo: node bin\\m-todo.js auto'); return; }
         s = load();
       }
       // gera contas dinamicamente ate o ALVO do pool (--gen N ou state.target do wizard/setup)
       const genArg = flag('gen');
-      const want = Math.max(1, Math.min(60, parseInt(genArg || s.target || '20', 10) || 20));
+      const want = Math.max(1, Math.min(60, parseInt(genArg || s.target || s.total || '20', 10) || 20));
       const have = (s.accounts || []).filter(a => a.provider === 'claude' && a.email).length;
       if (have < want) {
         out({ step: 'gen', target: want, have, faltam: want - have, reason: 'enchendo o pool ate o alvo escolhido' });
         s.target = want; save(s);
-        const launched = await launchPersistent('.m-todo/profiles/gen', { headless: false, log: (m) => console.log('  ' + m) });
-        const ctx = launched.context;
-        const page = ctx.pages()[0] || await ctx.newPage();
-        let okg = false;
-        try { await createAccounts(page, want, { log: (m) => console.log(m) }); okg = true; }
-        catch (e) { console.error('auto: geracao falhou: ' + String((e && e.message) || e)); console.error('  janela mantida aberta — voce pode ver o que aconteceu na tela'); }
-        finally { if (okg) await ctx.close().catch(() => {}); }
+        let ctx = null;
+        try {
+          const launched = await launchPersistent('.m-todo/profiles/gen', { headless: false, log: (m) => console.log('  ' + m) });
+          ctx = launched.context;
+          const page = ctx.pages()[0] || await ctx.newPage();
+          await createAccounts(page, want, { log: (m) => console.log(m) });
+        } catch (e) {
+          console.error('auto: geracao falhou: ' + String((e && e.message) || e));
+          console.error('  a janela (se abriu) fica aberta para voce ver o que aconteceu');
+        } finally {
+          if (ctx) await ctx.close().catch(() => {});
+        }
         s = load();
         s.target = want; save(s);
       } else {
         out({ step: 'gen', target: want, have, reason: 'pool ja esta no alvo — pulando geracao' });
       }
-      const r = await runPool('claude', Number(flag('parallel') || 1), { keepOpenOnFail: false });
+      let r = [];
+      try {
+        r = await runPool('claude', Number(flag('parallel') || 1), { keepOpenOnFail: false });
+      } catch (e) {
+        console.error('auto: rotacao falhou: ' + String((e && e.message) || e));
+      }
       log(s, 'rotate', r); save(s); out(r);
       break;
     }
@@ -198,4 +210,20 @@ async function main() {
     default: usage();
   }
 }
-main().catch(e => { console.error(e.message || e); process.exit(1); });
+process.on('uncaughtException', (e) => {
+  console.error('');
+  console.error('ERRO inesperado: ' + String((e && e.stack) || e));
+  console.error('nada foi perdido — o estado fica em .m-todo/state.json');
+  process.exitCode = 1;
+});
+process.on('unhandledRejection', (e) => {
+  console.error('');
+  console.error('ERRO inesperado: ' + String((e && e.stack) || e));
+  process.exitCode = 1;
+});
+main().catch(e => {
+  console.error('');
+  console.error('ERRO: ' + String((e && e.message) || e));
+  if (e && e.stack && has('debug')) console.error(e.stack);
+  process.exitCode = 1;
+});
