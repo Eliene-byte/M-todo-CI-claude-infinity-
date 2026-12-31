@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
 import { saveConfig as saveCaptchaConfig, clearConfig as clearCaptchaConfig, status as captchaStatus } from '../src/core/solver.js';
 import { ensureCamoucat, status as camoucatFetchStatus } from '../src/core/camoucat-fetch.js';
+import { setRate, paceStatus, paceConfig } from '../src/core/pace.js';
 import { runDaemon, daemonStatus, installAutostart, uninstallAutostart, stopDaemon, tailLog as daemonTailLog } from '../src/core/daemon.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,15 +38,28 @@ function usage() {
   console.log('  daemon [status|start [--target N] [--interval MIN] [--headless]|install [--autostart] [--task]|uninstall|stop|log|run]  modo continuo em segundo plano (so inicia agora; --autostart p/ iniciar com o Windows)');
   console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, camoucat, pool');
   console.log('  serve [--port 4173]');
-  console.log('  gen N                                  gera N contas novas (1-60) no pool');
-  console.log('  auto [--parallel 1] [--gen 5]           faz tudo: wizard se faltar, gera contas, abre visivel');
+  console.log('  gen N [--rate H]                       gera N contas novas (1-60) no pool');
+  console.log('  auto [--parallel 1] [--gen 5] [--rate H]  faz tudo: wizard se faltar, gera contas, abre visivel');
+  console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 12, max 20)');
+  console.log('  --rate H                                atalho: aplica o teto de contas/hora neste comando (nunca passa de 20/h)');
+  console.log('  --no-caveman                            nao instala o plugin Caveman nesta rodada (padrao: instala em toda conta)');
   console.log('  --json                                  saida em JSON');
 }
 
 function out(obj) { console.log(has('json') ? JSON.stringify(obj, null, 2) : obj); }
 
 async function main() {
+  // --rate H aplica (e persiste) o teto anti-ban antes de qualquer comando
+  if (flag('rate')) {
+    const r = setRate(flag('rate'));
+    console.log('ritmo anti-ban: ' + r.hourlyCap + '/hora' + (r.clamped ? ' (' + r.clamped + ')' : ''));
+  }
   switch (cmd) {
+    case 'rate': {
+      const arg = argv[1] && !argv[1].startsWith('--') ? argv[1] : flag('rate');
+      if (arg) out(setRate(arg)); else out({ ...paceStatus(), config: paceConfig() });
+      break;
+    }
     case 'wizard': {
       const { spawnSync } = await import('node:child_process');
       spawnSync(process.execPath, [fileURLToPath(new URL('./m-todo-wizard.js', import.meta.url))], { stdio: 'inherit' });
@@ -54,12 +68,12 @@ async function main() {
     case 'init': { save(load()); out({ ok: true, path: process.cwd() + '/.m-todo/state.json' }); break; }
     case 'add': {
       const provider = flag('provider'); if (!provider) throw new Error('--provider obrigatorio');
-      const acc = new Pool().add({ provider, email: flag('email'), magicLink: flag('magic'), apiKey: flag('api-key'), profile: flag('profile') });
+      const acc = new Pool().add({ provider, email: flag('email'), magicLink: flag('magic'), apiKey: flag('api-key'), profile: flag('profile'), name: flag('name') });
       out(acc); break;
     }
     case 'remove': { new Pool().remove(flag('id')); out({ removed: true }); break; }
     case 'providers': { out(providers().join('\n')); break; }
-    case 'status': { const s = load(); out({ accounts: s.accounts || [], cursor: s.cursor || 0, conversation: s.conversation || null, events: (s.events || []).slice(-10), owner: s.owner || null, target: s.target || null }); break; }
+    case 'status': { const s = load(); out({ accounts: s.accounts || [], cursor: s.cursor || 0, conversation: s.conversation || null, events: (s.events || []).slice(-10), owner: s.owner || null, target: s.target || null, pace: paceStatus() }); break; }
     case 'login': {
       const acc = new Pool().get(flag('id')); if (!acc) throw new Error('conta nao encontrada');
       const r = await runAccount(acc); out(r); break;
@@ -73,7 +87,8 @@ async function main() {
         if (!rate.ok) { out({ paused: true, reason: 'teto de rotacoes por hora (use --force para ignorar)' }); break; }
         await humanPause();
       }
-      const r = await runPool(flag('provider') || 'claude', Number(flag('parallel') || 1), { keepOpenOnFail: false });
+      // --force ignora o intervalo entre TROCAS, mas nunca o teto anti-ban de contas/hora (paceWait)
+      const r = await runPool(flag('provider') || 'claude', Number(flag('parallel') || 1), { keepOpenOnFail: false, caveman: !has('no-caveman') });
       if (!force) markSwitch();
       const s = load(); log(s, 'rotate', r); save(s); out(r); break;
     }
@@ -101,7 +116,7 @@ async function main() {
       const page = ctx.pages()[0] || await ctx.newPage();
       let ok = false;
       try {
-        const res = await createAccounts(page, n, { log: (m) => console.log(m) });
+        const res = await createAccounts(page, n, { log: (m) => console.log(m), pace: !has('no-pace') });
         out(res); ok = true;
       } catch (e) {
         console.error('gen falhou: ' + String(e.message || e));
@@ -132,7 +147,7 @@ async function main() {
           const launched = await launchPersistent('.m-todo/profiles/gen', { headless: false, log: (m) => console.log('  ' + m) });
           ctx = launched.context;
           const page = ctx.pages()[0] || await ctx.newPage();
-          await createAccounts(page, want, { log: (m) => console.log(m) });
+          await createAccounts(page, want, { log: (m) => console.log(m), pace: !has('no-pace') });
         } catch (e) {
           console.error('auto: geracao falhou: ' + String((e && e.message) || e));
           console.error('  a janela (se abriu) fica aberta para voce ver o que aconteceu');
@@ -146,7 +161,7 @@ async function main() {
       }
       let r = [];
       try {
-        r = await runPool('claude', Number(flag('parallel') || 1), { keepOpenOnFail: false });
+        r = await runPool('claude', Number(flag('parallel') || 1), { keepOpenOnFail: false, caveman: !has('no-caveman') });
       } catch (e) {
         console.error('auto: rotacao falhou: ' + String((e && e.message) || e));
       }
@@ -173,6 +188,7 @@ async function main() {
       // 5) estado
       const s = load();
       checks.pool = { total: (s.accounts || []).length, com_email: (s.accounts || []).filter(a => a.email).length };
+      checks.pace = paceStatus();
       // 6) veredito
       const http = checks.claude_http || {};
       if (http.challenge) checks.veredito = 'Cloudflare challenge ativo (normal em fetch HTTP; NAO e bloqueio de IP) — rode com o browser (Camoucat). Se o browser mostrar ERR_BLOCKED_BY_RESPONSE, e deteccao de automacao: use Camoucat (ANTIDETECT=camoucat) e apague .m-todo/profiles';
