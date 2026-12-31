@@ -14,7 +14,7 @@ export const HARD_MAX_PER_HOUR = 20;        // teto sem proxy (1 IP)
 export const DEFAULT_PER_HOUR = 15;
 export const PER_IP_HARD_MAX = 15;          // teto por IP mesmo com proxies
 export const PER_IP_DEFAULT = 12;           // cap por IP implicito quando pede turbo
-export const ABSOLUTE_MAX_PER_HOUR = 7000;
+export const ABSOLUTE_MAX_PER_HOUR = 100000;   // teto absoluto (modo rotativo/gateway); sem proxy continua 20/h
 
 const HOME = () => path.join(process.cwd(), '.m-todo');
 const FILE = () => path.join(HOME(), 'pace.json');
@@ -93,7 +93,7 @@ export function perIpCap(cap, p = proxyCount()) {
 }
 
 function gapFor(bucketCap) {
-  if (isRotating()) return 800;   // rotativo: 0,8s entre acoes (o gateway troca o IP)
+  if (isRotating()) return 250;   // rotativo: 0,8s entre acoes (o gateway troca o IP)
   // espacamento base por IP: 4% do intervalo medio, piso de 6s (rapido). Jitter aplicado na hora de esperar.
   return Math.max(6 * 1000, Math.round((HOUR / Math.max(1, bucketCap)) * 0.04));
 }
@@ -138,9 +138,11 @@ export function setRate(n, { requestedRaw = null } = {}) {
 
 // espera (ms) para liberar o bucket informado
 function waitForBucket(st, cap, p, bucket, now, minGap) {
-  const bic = perIpCap(cap, p);
+  const rotating = isRotating() && p > 0;
+  const bic = rotating ? cap : perIpCap(cap, p);
   const shortCap = Math.max(2, Math.ceil(bic * 0.75));
-  const mine = st.events.filter(e => (p === 0 ? true : e.bucket === bucket)).filter(e => now - e.t < HOUR).sort((a, b) => a.t - b.t);
+  // rotativo: o teto e' GLOBAL (o gateway troca o IP a cada conexao), entao conta todos os eventos
+  const mine = st.events.filter(e => (rotating || p === 0 ? true : e.bucket === bucket)).filter(e => now - e.t < HOUR).sort((a, b) => a.t - b.t);
   const inShort = mine.filter(e => now - e.t < 10 * MINUTE);
   let wait = 0;
   let why = '';
@@ -223,6 +225,9 @@ export function paceWait(kind = 'gen', { log = () => {}, minGap = null, bucket =
         if (p > 0 && chosen !== -1) chosen = ((chosen % p) + p) % p;
         if (p === 0) chosen = 0;
         if (blocked.has(chosen)) chosen = candidates[0];
+      } else if (isRotating() && p > 0) {
+        // rotativo: escolhe um bucket aleatorio (cada bucket = sessao/IP diferente no gateway)
+        chosen = Math.floor(Math.random() * 256);
       } else if (p > 0) {
         let bestW = Infinity, bestUsed = Infinity;
         for (const b of candidates) {
