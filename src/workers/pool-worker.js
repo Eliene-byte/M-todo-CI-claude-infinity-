@@ -9,6 +9,7 @@ import { launchPersistent } from '../core/antidetect.js';
 import { resolve as resolveCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 import { paceWait } from '../core/pace.js';
+import { restoreCookies, saveCookiesFromContext, hasCookies } from '../core/cookies.js';
 
 const require = createRequire(import.meta.url);
 
@@ -67,13 +68,26 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
   page.on('console', msg => { if (/gateway|cloudflare|warp/i.test(msg.text())) warn('page: ' + msg.text().slice(0, 120)); });
 
   try {
+    // 1) tenta entrar pelos cookies salvos ANTES de qualquer e-mail (funciona mesmo com a caixa de e-mail fora)
+    if (account.provider === 'claude' && hasCookies(account.id)) {
+      const restored = await restoreCookies(ctx, account.id).catch(() => 0);
+      if (restored) {
+        step('3/5', 'cookies salvos restaurados (' + restored + ') — tentando entrar sem e-mail');
+        const ck = await conn.cookieLogin(page, { onStep: (t, m) => step('4/5', t + (m ? ' - ' + m : '')) }).catch(() => null);
+        if (ck && ck.ok) {
+          const saved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: ck.org }).catch(() => null);
+          step('5/5', 'conta ativa por cookie (org ' + String(ck.org).slice(0, 8) + '…)' + (saved && saved.ok ? ' · cookie renovado' : ''));
+          if (!keepOpenOnFail) await ctx.close().catch(() => {});
+          return { id: account.id, provider: 'claude', ok: true, org: ck.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
+        }
+        step('3/5', 'cookie expirou — renovando por e-mail');
+      }
+    }
+
     const pre = await detectGateway(page);
     if (pre.gateway) {
-      warn('parece haver um gateway/interceptacao na rede.');
-      if (ask) {
-        const ok = await confirm('Pode usar o metodo automatico (abrir/rotrar contas) agora?');
-        if (!ok) { await ctx.close(); return { id: account.id, provider: 'claude', ok: false, cancelled: true }; }
-      }
+      // gateway/interceptacao na rede: NAO bloqueia, so avisa e segue (metodo automatico liberado)
+      warn('gateway/interceptacao detectado na rede — seguindo mesmo assim (sem bloqueio)');
     }
 
     // NAO espera captcha aqui: a pagina ainda esta em branco (sem captcha).
@@ -91,9 +105,11 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
       caveman, cavemanTimeoutMs,
       onStep: (t, m) => step('4/5', t + (m ? ' - ' + m : '')),
     });
-    step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' + (r.name ? ' · nome ' + r.name : '') + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : '') : 'nao ativou');
+    let ckSaved = null;
+    if (r.ok) ckSaved = await saveCookiesFromContext(account.id, ctx, { email: account.email, org: r.org }).catch(() => null);
+    step('5/5', r.ok ? 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' + (r.name ? ' · nome ' + r.name : '') + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : '') + (ckSaved && ckSaved.ok ? ' · cookie salvo (' + ckSaved.count + ')' : '') : 'nao ativou');
     if (r.ok || !keepOpenOnFail) await ctx.close().catch(() => {});
-    return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null };
+    return { id: account.id, provider: 'claude', ok: !!r.ok, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null, cookies: ckSaved };
   } catch (e) {
     warn('falhou: ' + String(e.message || e).slice(0, 120));
     if (keepOpenOnFail) {
