@@ -35,7 +35,7 @@ export function farmStatus(root = process.cwd()) {
   const filePid = fs.existsSync(p.pid) ? parseInt(fs.readFileSync(p.pid, 'utf8'), 10) : null;
   const pid = st.pid || filePid || null;
   const running = !!(pid && alive(pid));
-  return { running, pid: running ? pid : null, cycles: st.cycles || 0, criadas: st.criadas || 0, ativadas: st.ativadas || 0, startedAt: st.startedAt || null, lastCycleAt: st.lastCycleAt || null, lastError: st.lastError || null, log: p.log };
+  return { running, pid: running ? pid : null, cycles: st.cycles || 0, criadas: st.criadas || 0, ativadas: st.ativadas || 0, totais: st.totais || null, startedAt: st.startedAt || null, lastCycleAt: st.lastCycleAt || null, lastError: st.lastError || null, log: p.log };
 }
 
 export function tailFarmLog(lines = 30, root = process.cwd()) {
@@ -58,7 +58,7 @@ export function startFarm({ root = process.cwd(), batch = 20, headless = true } 
   const r = root && fs.existsSync(path.join(root, 'bin', 'm-todo.js')) ? root : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const script = path.join(r, 'bin', 'm-todo.js');
   const args = [script, 'farm', 'run', '--batch', String(Math.max(1, Math.min(100, parseInt(batch, 10) || 20)))];
-  if (headless) args.push('--headless');
+  if (headless) args.push('--headless'); else args.push('--visible');
   // janela de TERMINAL visivel com os logs em tempo real; a automacao (navegador) roda headless/escondida
   let child;
   if (process.platform === 'win32') {
@@ -119,6 +119,15 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
       const waveExh = waveId ? pool.exhaustedAccounts('claude', { waveId }).length : 0;
       say('ciclo ' + n + ': onda=' + (waveId || 'nenhuma') + ' contas=' + waveTotal + ' disponiveis=' + avail + ' esgotadas=' + waveExh);
       say('  ' + progress.line(waveTotal, Math.max(batch, waveTotal), 'onda ' + (waveId || '-')));
+      {
+        const all = pool.byProvider('claude').filter(a => a.email);
+        const ativas = all.filter(a => a.active).length;
+        const esgot = all.filter(a => a.exhausted).length;
+        const pct = all.length ? Math.round((ativas / all.length) * 100) : 0;
+        say('  ' + progress.line(ativas, Math.max(1, all.length), 'TOTAL: ' + ativas + '/' + all.length + ' contas ativas (' + pct + '%) · esgotadas ' + esgot + ' · disponiveis ' + avail));
+        st.totais = { total: all.length, ativas, esgotadas: esgot, disponiveis: avail, pct };
+        writeSt();
+      }
 
       // 1) sem onda ou onda toda esgotada/vazia -> cria leva NOVA de contas (sem perguntar nada)
       if (!waveId || (avail === 0 && (waveTotal === 0 || waveExh >= waveTotal))) {
@@ -131,6 +140,10 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
         const after = new Pool();
         st.criadas = (st.criadas || 0) + (after.currentWave() ? after.waveCount(after.currentWave().id, 'claude') : 0);
         writeSt();
+        {
+          const allNow = after.byProvider('claude').filter(a => a.email);
+          say('  ' + progress.line(allNow.filter(a => a.active).length, Math.max(1, allNow.length), 'TOTAL agora: ' + allNow.length + ' contas no pool'));
+        }
       }
 
       // 2) ativa/rotaciona as contas disponiveis da onda (headless, na aba de automacao)
