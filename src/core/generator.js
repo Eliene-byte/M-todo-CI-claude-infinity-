@@ -5,6 +5,7 @@ import { Pool } from './pool.js';
 import { gotoClaude } from '../connectors/claude.js';
 import { resolve as resolveCaptcha } from './captcha.js';
 import { installCaptchaHook } from './solver.js';
+import { newestMessage } from './inbox.js';
 
 const INBOX = 'https://inboxzu.com/mail';
 const NAMES = 'https://inboxzu.com/assets/js/names.js?v=1795804434';
@@ -47,14 +48,8 @@ export async function newEmail() {
 }
 
 export async function newestLink(email) {
-  try {
-    const j = await (await fetch(INBOX + '?email=' + encodeURIComponent(email), { headers: { accept: 'application/json' } })).json();
-    const msgs = (j.emails || []).filter(m => /link seguro/i.test(m.subject || '')).sort((a, b) => b.id - a.id);
-    if (!msgs.length) return null;
-    const d = await (await fetch(INBOX + '?email=' + encodeURIComponent(email) + '&id=' + msgs[0].id, { headers: { accept: 'application/json' } })).json();
-    const m = (d.email?.body_html || '').match(/https?:\/\/claude\.ai\/magic-link#[^\s"'<>]+/);
-    return m ? { id: msgs[0].id, link: m[0] } : null;
-  } catch { return null; }
+  const m = await newestMessage(email).catch(() => null);
+  return m && (m.link || m.code) ? m : null;
 }
 
 export async function sendMagicLink(page, email, log) {
@@ -115,15 +110,16 @@ export async function createAccounts(page, target, { addToPool = true, log = con
         if (magic) break;
       }
       if (!magic) {
-        log('  ! ' + tag + ' ' + email + ' sem link' + (lastErr ? ' (' + String((lastErr && lastErr.message) || lastErr).slice(0, 100) + ')' : '') + ' — tentativa ' + attempts + '/' + maxAttempts);
+        log('  ! ' + tag + ' ' + email + ' sem link/codigo' + (lastErr ? ' (' + String((lastErr && lastErr.message) || lastErr).slice(0, 100) + ')' : '') + ' — tentativa ' + attempts + '/' + maxAttempts);
         continue;
       }
       if (pool) {
-        try { pool.add({ provider: 'claude', email, magicLink: magic.link }); }
+        try { pool.add({ provider: 'claude', email, magicLink: magic.link || null, code: magic.code || null }); }
         catch (e) { log('  ! ' + tag + ' ' + email + ' ignorado: ' + String((e && e.message) || e).slice(0, 80)); continue; }
       }
-      log('  ✓ ' + tag + ' ' + email + '  (' + magic.link.slice(0, 42) + '…)');
-      out.push({ email, magicLink: magic.link });
+      const got = magic.link ? magic.link.slice(0, 42) + '…' : ('codigo ' + magic.code);
+      log('  ✓ ' + tag + ' ' + email + '  (' + got + ')');
+      out.push({ email, magicLink: magic.link || null, code: magic.code || null });
     } catch (e) {
       log('  ! tentativa ' + attempts + '/' + maxAttempts + ' falhou: ' + String((e && e.message) || e).slice(0, 140));
     }
