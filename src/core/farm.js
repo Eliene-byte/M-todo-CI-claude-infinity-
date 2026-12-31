@@ -52,12 +52,12 @@ export function stopFarm(root = process.cwd()) {
 }
 
 /** Sobe o farm em segundo plano (processo destacado, sem janela de terminal). */
-export function startFarm({ root = process.cwd(), batch = 5, headless = true } = {}) {
+export function startFarm({ root = process.cwd(), batch = 20, headless = true } = {}) {
   const cur = farmStatus(root);
   if (cur.running) return { ok: true, already: true, ...cur };
   const r = root && fs.existsSync(path.join(root, 'bin', 'm-todo.js')) ? root : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const script = path.join(r, 'bin', 'm-todo.js');
-  const args = [script, 'farm', 'run', '--batch', String(Math.max(1, Math.min(100, parseInt(batch, 10) || 5)))];
+  const args = [script, 'farm', 'run', '--batch', String(Math.max(1, Math.min(100, parseInt(batch, 10) || 20)))];
   if (headless) args.push('--headless');
   const child = spawn(process.execPath, args, { cwd: r, detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
