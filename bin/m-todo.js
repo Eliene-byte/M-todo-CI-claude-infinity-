@@ -198,11 +198,12 @@ async function main() {
       const prompt = argv.slice(1).filter(a => !a.startsWith('--')).join(' ').trim();
       if (!prompt) throw new Error('uso: m-todo task "sua pergunta"');
       const { runTaskWithFailover } = await import('../src/workers/pool-worker.js');
-      const r = await runTaskWithFailover(async (page) => {
+      const r = await runTaskWithFailover(async (page, acc, contPrompt) => {
+        const toSend = contPrompt || prompt;
         const pm = page.locator('.ProseMirror').first();
         await pm.waitFor({ timeout: 30000 });
         await pm.click({ timeout: 8000 }).catch(() => {});
-        await page.keyboard.type(prompt, { delay: 8 + Math.floor(Math.random() * 17) });
+        await page.keyboard.type(toSend, { delay: 8 + Math.floor(Math.random() * 17) });
         await new Promise(res => setTimeout(res, 300));
         const btn = page.locator('button[aria-label="Enviar mensagem"], button[aria-label="Send message"]').first();
         if (await btn.count()) await btn.click({ timeout: 5000 }).catch(() => {}); else await page.keyboard.press('Enter');
@@ -214,9 +215,9 @@ async function main() {
           if (/O Claude respondeu|Claude answered/i.test(txt) && txt.length > 200) break;
           await new Promise(res => setTimeout(res, 1200));
         }
-        return { ok: true, done: /O Claude respondeu|Claude answered/i.test(txt), snippet: txt.slice(-400) };
-      }, { log: (m) => console.log('  ' + String(m).trim()) });
-      out({ ok: r.ok, account: r.account ? { id: r.account.id, email: r.account.email } : null, result: r.result || null, error: r.error || null });
+        return { ok: true, done: /O Claude respondeu|Claude answered/i.test(txt), continued: !!contPrompt, snippet: txt.slice(-400) };
+      }, { log: (m) => console.log('  ' + String(m).trim()), prompt });
+      out({ ok: r.ok, account: r.account ? { id: r.account.id, email: r.account.email } : null, continuation: !!r.continuation, result: r.result || null, error: r.error || null });
       break;
     }
     case 'loop': {
