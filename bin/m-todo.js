@@ -459,7 +459,7 @@ async function main() {
       // UM navegador so para TUDO (geracao + ativacao): nunca abre/fecha janela do nada
       let app = getSharedBrowser();
       if (!app || !app.context || app.context.pages().length === 0) {
-        app = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: has('headless'), log: (m) => console.log('  ' + m) });
+        app = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app-auto'), { headless: has('headless'), log: (m) => console.log('  ' + m) });
         setSharedBrowser(app);
       }
       const appCtx = app.context;
