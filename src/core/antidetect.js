@@ -9,6 +9,7 @@
 // Versoes:   camoucat 0.5.x (peer: playwright-core < 1.63)
 
 import { ensureCamoucat, status as camFetchStatus } from './camoucat-fetch.js';
+import { geoForProxy } from './proxies.js';
 
 export function provider() { return (process.env.ANTIDETECT || 'auto').toLowerCase(); }
 
@@ -37,10 +38,15 @@ async function chromiumLaunch(profileDir, opts = {}) {
     ...(opts.proxy.username ? { username: opts.proxy.username } : {}),
     ...(opts.proxy.password ? { password: opts.proxy.password } : {}),
   } : undefined;
+  let geo = null;
+  if (opts.proxy) { try { geo = await geoForProxy(opts.proxy); } catch { geo = null; } }
+  const locale = opts.locale || (geo && geo.locale) || 'pt-BR';
+  const timezone = opts.timezone || (geo && geo.timezone) || undefined;
   const context = await chromium.launchPersistentContext(profileDir, {
     headless: opts.headless === true,
     viewport: { width: 1280, height: 800 },
-    locale: 'pt-BR',
+    locale,
+    ...(timezone ? { timezoneId: timezone } : {}),
     userAgent: CHROME_UA,
     ...(proxyOpt ? { proxy: proxyOpt } : {}),
     args: ['--start-maximized', '--disable-blink-features=AutomationControlled', ...(proxyOpt ? ['--webrtc-ip-handling-policy=disable_non_proxied_udp'] : [])],
@@ -66,6 +72,12 @@ export async function launchPersistent(profileDir, opts = {}) {
         catch (e) { log('anti-detect: ensureCamoucat avisou: ' + String((e && e.message) || e).slice(0, 120)); }
       }
       log('anti-detect: Camoucat (Firefox, fingerprint em C++, humanize)');
+      // geo/locale coerente com o pais do proxy (evita "IP US falando pt-BR")
+      let geo = null;
+      if (opts.proxy) { try { geo = await geoForProxy(opts.proxy); } catch { geo = null; } }
+      const locale = opts.locale || (geo && geo.locale) || 'pt-BR';
+      const timezone = opts.timezone || (geo && geo.timezone) || undefined;
+      if (geo && geo.cc) log('anti-detect: geo do proxy ' + geo.cc + (geo.city ? ' / ' + geo.city : '') + ' -> locale ' + locale + (timezone ? ' · tz ' + timezone : ''));
       const context = await Camoucat({
         persistent_context: true,
         user_data_dir: profileDir,
@@ -74,7 +86,8 @@ export async function launchPersistent(profileDir, opts = {}) {
         disable_coop: true,                   // permite clicar dentro de iframe cross-origin (captcha)
         i_know_what_im_doing: true,           // silencia o LeakWarning do disable_coop
         
-        locale: 'pt-BR',
+        locale,
+        ...(timezone ? { timezone } : {}),
         ...(opts.proxy ? { proxy: opts.proxy } : {}),
       });
       return { context, type: 'camoucat' };
