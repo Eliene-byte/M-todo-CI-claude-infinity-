@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { newestMessage } from '../core/inbox.js';
 import { installCaveman } from '../core/caveman.js';
+import { fast } from '../core/rapid.js';
 
 const ORGS = '/api/organizations';
 export const id = 'claude';
@@ -228,8 +229,12 @@ export async function enterCode(page, code, onStep) {
   await sleep(250);
   const clicked = await page.evaluate(() => {
     const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
     const btn = document.querySelector('[data-submit="code"] button[type="submit"], [data-submit="code"] button, [data-form="code"] button[type="submit"], button[data-testid="continue"][type="submit"]');
     if (btn && vis(btn) && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') { btn.click(); return true; }
+    // botao pelo texto ("Verificar endereco de e-mail" / "Verificar codigo")
+    const cand = [...document.querySelectorAll('button,[role=button],input[type=submit]')].find(b => vis(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && /verificar endere[cç]o de e-?mail|verify e-?mail|verificar c[oó]digo|verificar|confirmar/i.test(norm(b.textContent || b.value || '')));
+    if (cand) { try { cand.click(); return true; } catch {} }
     const form = document.querySelector('[data-form="code"]');
     if (form) { try { form.requestSubmit(); return true; } catch {} }
     return false;
@@ -385,27 +390,33 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
       b = clickRe(/^aceitar todos os cookies$|^accept all cookies$|^aceitar tudo$|^accept all$|^aceitar todos$|^allow all$|^aceitar e continuar$|^accept and continue$/i);
       if (b) return { action: 'cookies:' + b };
       // tela de termos "Vamos criar sua conta" (form data-testid="onboarding-legal-form")
-      if (/Vamos criar sua conta|Let.s create your account|Create your account|Crie sua conta/i.test(body)) {
-        const boxes = [...document.querySelectorAll('input[type=checkbox]')].filter(x => vis(x) && enabled(x));
-        const missing = boxes.filter(x => !x.checked);
+      if (/Vamos criar sua conta|Let.s create your account|Create your account|Crie sua conta|Algumas coisas para voc[êe] revisar/i.test(body)) {
+        // checkbox pode ser <input> ou componente (cds-checkbox / role=checkbox)
+        const boxes = [...document.querySelectorAll('input[type=checkbox], [role="checkbox"], cds-checkbox')].filter(vis);
+        const isChecked = (x) => x.checked === true || x.getAttribute('aria-checked') === 'true' || x.hasAttribute('checked');
+        const missing = boxes.filter(x => !isChecked(x));
         if (missing.length) {
           for (const cb of missing) {
-            // clica no label (o <cds-checkbox> escuta o clique do label, nao so do input)
-            try { (cb.closest('label') || cb.closest('cds-checkbox') || cb).click(); } catch {}
-            if (!cb.checked) {
-              // fallback: marca via setter nativo + eventos (React controlado)
+            try { (cb.closest('label') || cb).click(); } catch {}
+            if (!isChecked(cb)) {
               try {
-                const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'checked').set;
-                set.call(cb, true);
-                cb.dispatchEvent(new Event('input', { bubbles: true }));
-                cb.dispatchEvent(new Event('change', { bubbles: true }));
+                if (cb.tagName === 'INPUT') {
+                  const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'checked').set;
+                  set.call(cb, true);
+                  cb.dispatchEvent(new Event('input', { bubbles: true }));
+                  cb.dispatchEvent(new Event('change', { bubbles: true }));
+                } else { cb.setAttribute('aria-checked', 'true'); cb.click(); }
               } catch {}
             }
           }
-          return { action: 'check', checked: boxes.filter(x => x.checked).length, total: boxes.length };
+          return { action: 'check', checked: boxes.filter(isChecked).length, total: boxes.length };
         }
         b = clickRe(/^criar conta$|^create account$/i);
         if (b) return { action: 'create:' + b };
+        // botao "Criar conta" desabilitado (ainda processando o check): espera e tenta de novo
+        const btn = [...document.querySelectorAll('button')].find(x => /^criar conta$|^create account$/i.test(norm(x.textContent || '')));
+        if (btn && vis(btn) && enabled(btn)) { try { btn.click(); } catch {} return { action: 'create-force' }; }
+        if (btn) return { action: 'wait-create' };
       }
       // escolhas do onboarding
       b = clickRe(/^Para uso pessoal$/i) || clickRe(/^(Usar o Claude gratuitamente|Use Claude for free|Continuar gratuitamente|Start with free)$/i);
@@ -458,9 +469,9 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
       onStep && onStep('onboarding: ' + st.action);
       lastAct = st.action;
     }
-    await sleepFn(st.action ? 200 : 250);
+    await sleepFn(st.action ? fast(200) : fast(250));
   }
-  return await page.evaluate(() => { const p = location.pathname; return p.startsWith('/chat') || p === '/new' || p.startsWith('/new/'); }).catch(() => false);
+  return await page.evaluate(() => { const p = location.pathname; return p.startsWith('/chat') || p === '/new' || p.startsWith('/new/') || p.startsWith('/onboarding'); }).catch(() => false);
 }
 
 // pede reenvio do e-mail na tela "Confira seu e-mail" e espera chegar um e-mail mais novo que o atual
@@ -607,6 +618,15 @@ export async function completeLogin(page, email, mail, opts = {}) {
     await finalPage.goto('https://claude.ai/chat', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
     for (let i = 0; i < 5 && !o; i++) { o = await org(finalPage).catch(() => null); if (!o) await sleepFn(1000); }
   }
+  // ainda preso em /onboarding (termos pendentes)? conclui o onboarding de novo ate virar /chat
+  for (let round = 0; round < 3; round++) {
+    const cur = await finalPage.evaluate(() => location.pathname).catch(() => '');
+    if (cur.startsWith('/chat') || cur === '/new' || cur.startsWith('/new/')) break;
+    onStep('onboarding pendente (' + cur + ') — concluindo...');
+    await acceptAll(finalPage, email, { timeoutMs: 60000, onStep, sleepFn, name: displayName });
+    await sleepFn(fast(800));
+    if (!o) o = await org(finalPage).catch(() => null);
+  }
   if (!o && !inChat) {
     const snippet = await finalPage.evaluate(() => (document.body?.innerText || '').slice(0, 200)).catch(() => '');
     onStep('aviso: org nao apareceu (pagina: ' + String(snippet).replace(/\s+/g, ' ').trim().slice(0, 90) + ')');
@@ -653,6 +673,9 @@ export async function login(page, account, opts = {}) {
   onStep('abrindo /login');
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => 1));
   await gotoClaude(page, '/login', onStep);
+  // guarda o id do e-mail mais antigo ANTES de pedir o link (pra nao usar codigo/link expirado de tentativa anterior)
+  let prevMailId = 0;
+  try { const old = await newestMessage(email, opts.inboxUrl); if (old && old.id) prevMailId = Number(old.id) || 0; } catch {}
   const sub = await submitEmailAndWait(page, email, onStep);
   if (!sub.ok) {
     const snippet = await page.evaluate(() => (document.body?.innerText || '').slice(0, 240)).catch(() => '');
@@ -660,14 +683,21 @@ export async function login(page, account, opts = {}) {
   }
   onStep('tela "Confira seu e-mail" aberta');
 
-  // pega o e-mail mais novo do Claude no inbox (link e/ou codigo)
+  // pega o e-mail mais novo do Claude no inbox (link e/ou codigo) — exige id MAIOR que o anterior (ignora link/codigo velho)
   let mail = null;
+  let staleMail = null;
   let waitMs = 700;
-  for (let i = 0; i < 20 && !mail; i++) {
-    mail = await newestMessage(email, opts.inboxUrl).catch(() => null);
+  for (let i = 0; i < 22 && !mail; i++) {
+    const m = await newestMessage(email, opts.inboxUrl).catch(() => null);
+    if (m) {
+      if (!prevMailId || Number(m.id) > prevMailId) mail = m;
+      else { staleMail = m; }
+    }
     if (!mail) await sleepFn(waitMs);
     waitMs = Math.min(Math.round(waitMs * 1.45), 4000);
   }
+  // se nada novo chegou a tempo, aceita o que houver (mas avisa)
+  if (!mail && staleMail) { mail = staleMail; onStep('aviso: so encontrei e-mail antigo (id ' + staleMail.id + ') — tentando mesmo assim'); }
   if (!mail && opts.latestMagicLink) {
     for (let i = 0; i < 6 && !mail; i++) {
       const m = await opts.latestMagicLink(email).catch(() => null);
