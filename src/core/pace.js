@@ -152,7 +152,9 @@ function waitForBucket(st, cap, p, bucket, now, minGap) {
   const last = mine[mine.length - 1];
   if (last) {
     const base = Math.max(gapFor(bic), minGap || 0);
-    const jitter = 1 + (Math.random() * 0.3 - 0.15); // ±15%
+    // jitter gaussiano aproximado (soma de 3 uniformes) ±20%, mais organico que um range fixo
+    const g = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5; // ~[-1,1] com pico no centro
+    const jitter = 1 + g * 0.20;
     const need = last.t + Math.round(base * jitter) - now;
     if (need > wait) { wait = need; why = 'espacamento minimo entre contas'; }
   }
