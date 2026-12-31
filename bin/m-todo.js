@@ -10,6 +10,7 @@ import { canSwitch, markSwitch, humanPause, checkRate } from '../src/core/stealt
 import { createAccounts, makeGenLauncher } from '../src/core/generator.js';
 import { addProxies, clearProxies, proxyStatus, listProxies, detectAllProxyGeo, coolingBuckets } from '../src/core/proxies.js';
 import { domainsStatus } from '../src/core/domains.js';
+import { routerStep, startRouter } from '../src/core/router-pool.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
 import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
@@ -47,6 +48,7 @@ function usage() {
   console.log('  auto [--parallel 1] [--gen N] [--rate H]  faz tudo: gera em segundo plano (ate 7000) e ativa no navegador que troca de conta sem fechar abas [--exit p/ fechar ao terminar]');
   console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 15, max 20 sem proxy)');
   console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
+  console.log('  loop [--parallel 1] [--target N] [--once] [--headless]  roteador infinito: esgotou a conta -> proxima; esgotou todas -> cria mais e volta');
   console.log('  max [N]                                poe o ritmo no maximo de contas por minuto (N/min, limitado ao teto por IP = N*15/h)');
   console.log('  domains [add|clear]                    dominios de e-mail: 4 do inboxzu (principal) + extras que voce adicionar');
   console.log('  proxies [status|add --file F|add linha...|geo|clear]  pool de proxies por conta/IP (http/socks5) — base do turbo 80/h');
@@ -82,6 +84,24 @@ async function main() {
       const m = maxRatePerMinute(arg);
       const r = setRate(m.hourlyCap, { requestedRaw: m.wanted });
       out({ ...m, rate: r, dica: m.clamped ? 'pedido acima do teto: ' + m.note : 'rodando no maximo permitido (' + m.picked + '/min)' });
+      break;
+    }
+    case 'loop': {
+      // laco infinito: esgotou a conta -> proxima; esgotou todas -> cria mais -> repete
+      const parallel = Number(flag('parallel') || 1);
+      const target = flag('target') ? parseInt(flag('target'), 10) : null;
+      const once = has('once');
+      const interval = Number(flag('interval') || '0') * 1000;
+      const log = (m) => console.log(m);
+      if (once) {
+        const r = await routerStep({ parallel, target, caveman: !has('no-caveman'), headless: has('headless'), log });
+        out(r);
+        break;
+      }
+      const r = startRouter({ parallel, target, caveman: !has('no-caveman'), headless: has('headless'), intervalMs: interval, log });
+      console.log('loop de rotacao ativo: conta esgotada -> troca; todas esgotadas -> cria mais (Ctrl+C para parar)');
+      process.on('SIGINT', () => { r.stop(); console.log('\nparando o loop…'); });
+      await r.done;
       break;
     }
     case 'domains': {
