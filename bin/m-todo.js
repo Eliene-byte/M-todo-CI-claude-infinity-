@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
 import { saveConfig as saveCaptchaConfig, clearConfig as clearCaptchaConfig, status as captchaStatus } from '../src/core/solver.js';
 import { ensureCamoucat, status as camoucatFetchStatus } from '../src/core/camoucat-fetch.js';
-import { setRate, paceStatus, paceConfig } from '../src/core/pace.js';
+import { setRate, paceStatus, paceConfig, maxRatePerMinute } from '../src/core/pace.js';
 import { listCookies, loadCookies, saveCookies, hasCookies } from '../src/core/cookies.js';
 import { runDaemon, daemonStatus, installAutostart, uninstallAutostart, stopDaemon, tailLog as daemonTailLog } from '../src/core/daemon.js';
 import fs from 'node:fs';
@@ -46,9 +46,11 @@ function usage() {
   console.log('  auto [--parallel 1] [--gen N] [--rate H]  faz tudo: gera em segundo plano (ate 7000) e ativa no navegador que troca de conta sem fechar abas [--exit p/ fechar ao terminar]');
   console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 15, max 20 sem proxy)');
   console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
+  console.log('  max [N]                                poe o ritmo no maximo de contas por minuto (N/min, limitado ao teto por IP = N*15/h)');
   console.log('  proxies [status|add --file F|add linha...|geo|clear]  pool de proxies por conta/IP (http/socks5) — base do turbo 80/h');
   console.log('  (proxy queimado: IP que toma 403/recusa do Claude entra em geladeira 3h e sai da rotacao; 2x = 12h)');
   console.log('  --rate H                                atalho: aplica o teto de contas/hora neste comando (sem proxy nunca passa de 20/h; com N proxies vai ate N*15/h)');
+  console.log('  --per-min N                             atalho: ritmo em contas/minuto (limitado ao teto por IP)');
   console.log('  --no-caveman                            nao instala o plugin Caveman nesta rodada (padrao: instala em toda conta)');
   console.log('  --json                                  saida em JSON');
 }
@@ -61,10 +63,23 @@ async function main() {
     const r = setRate(flag('rate'));
     console.log('ritmo anti-ban: ' + r.hourlyCap + '/hora' + (r.clamped ? ' (' + r.clamped + ')' : ''));
   }
+  if (flag('per-min')) {
+    const m = maxRatePerMinute(flag('per-min'));
+    const r = setRate(m.hourlyCap, { requestedRaw: m.wanted });
+    console.log('ritmo: ' + m.picked + '/min (' + (m.hourlyCap) + '/h, ' + m.perIpCap + '/h por IP)' + (m.clamped ? ' — ' + m.note : ''));
+  }
   switch (cmd) {
     case 'rate': {
       const arg = argv[1] && !argv[1].startsWith('--') ? argv[1] : flag('rate');
       if (arg) out(setRate(arg)); else out({ ...paceStatus(), config: paceConfig() });
+      break;
+    }
+    case 'max': {
+      // ritmo maximo de contas por minuto respeitando o teto duro por IP (15/h por IP)
+      const arg = argv[1] && !argv[1].startsWith('--') ? argv[1] : (flag('per-min') || null);
+      const m = maxRatePerMinute(arg);
+      const r = setRate(m.hourlyCap, { requestedRaw: m.wanted });
+      out({ ...m, rate: r, dica: m.clamped ? 'pedido acima do teto: ' + m.note : 'rodando no maximo permitido (' + m.picked + '/min)' });
       break;
     }
     case 'turbo': {
