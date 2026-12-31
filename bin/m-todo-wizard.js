@@ -10,12 +10,27 @@ import { saveConfig as saveCaptchaConfig, config as captchaConfig } from '../src
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 let rlClosed = false;
-rl.on('close', () => { rlClosed = true; });
+let pendingAsk = null;
+rl.on('close', () => {
+  rlClosed = true;
+  // se o stdin fechar no meio de uma pergunta, libera a promessa (nunca pendura)
+  if (pendingAsk) { const done = pendingAsk; pendingAsk = null; done(''); }
+});
+rl.on('SIGINT', () => {
+  if (pendingAsk) { const done = pendingAsk; pendingAsk = null; done(''); }
+  rl.close();
+});
 const ask = (q) => new Promise((res) => {
   if (rlClosed) return res('');
-  try {
-    rl.question(q, (a) => res(String(a || '').trim()));
-  } catch { res(''); }
+  let finished = false;
+  const done = (a) => {
+    if (finished) return;
+    finished = true;
+    if (pendingAsk === done) pendingAsk = null;
+    res(String(a || '').trim());
+  };
+  pendingAsk = done;
+  try { rl.question(q, done); } catch { done(''); }
 });
 
 const C = {
