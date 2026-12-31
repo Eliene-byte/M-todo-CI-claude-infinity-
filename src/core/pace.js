@@ -1,4 +1,4 @@
-﻿// src/core/pace.js — ritmo anti-ban por IP com suporte a turbo multi-proxy.
+// src/core/pace.js — ritmo anti-ban por IP com suporte a turbo multi-proxy.
 // Regras:
 //  - Sem proxies: teto real de 15/h padrao (maximo absoluto 20/h) — um IP so.
 //  - Com proxies (.m-todo/proxies.txt): cada IP tem seu proprio teto (padrao 12/h, max 15/h)
@@ -8,7 +8,7 @@
 // Config em .m-todo/pace.json · eventos em memoria+disco (poda > 2h).
 import fs from 'node:fs';
 import path from 'node:path';
-import { listProxies, coolingBuckets, proxyCount } from './proxies.js';
+import { listProxies, coolingBuckets, proxyCount, isRotating } from './proxies.js';
 
 export const HARD_MAX_PER_HOUR = 20;        // teto sem proxy (1 IP)
 export const DEFAULT_PER_HOUR = 15;
@@ -24,6 +24,7 @@ const HOUR = 60 * MINUTE;
 export function maxAllowedRate() {
   const p = proxyCount();
   if (!p) return HARD_MAX_PER_HOUR;
+  if (isRotating()) return ABSOLUTE_MAX_PER_HOUR;   // gateway rotativo: IP muda a cada conexao -> teto vira o global
   return Math.min(ABSOLUTE_MAX_PER_HOUR, p * PER_IP_HARD_MAX);
 }
 
@@ -87,10 +88,12 @@ function write(st) {
 // cap por bucket (IP) dado o cap global e a quantidade de proxies
 export function perIpCap(cap, p = proxyCount()) {
   if (!p) return cap;
+  if (isRotating()) return cap;   // rotativo: sem teto por bucket (cada conexao = IP novo)
   return Math.max(1, Math.min(PER_IP_HARD_MAX, Math.ceil(cap / p)));
 }
 
 function gapFor(bucketCap) {
+  if (isRotating()) return 800;   // rotativo: 0,8s entre acoes (o gateway troca o IP)
   // espacamento base por IP: 4% do intervalo medio, piso de 6s (rapido). Jitter aplicado na hora de esperar.
   return Math.max(6 * 1000, Math.round((HOUR / Math.max(1, bucketCap)) * 0.04));
 }
@@ -102,7 +105,7 @@ export function paceConfig() {
   return {
     hourlyCap: st.hourlyCap,
     maxAllowed: maxAllowedRate(),
-    mode: p ? 'turbo-proxies' : 'single-ip',
+    mode: isRotating() && p ? 'rotating-proxy' : (p ? 'turbo-proxies' : 'single-ip'),
     proxies: p,
     perIpCap: bic,
     perIpHardMax: PER_IP_HARD_MAX,
@@ -128,7 +131,7 @@ export function setRate(n, { requestedRaw = null } = {}) {
   }
   return {
     ok: true, hourlyCap: cap, requested: Number.isFinite(raw) ? raw : null, clamped,
-    maxAllowed: max, proxies: p, perIpCap: perIpCap(cap, p), mode: p ? 'turbo-proxies' : 'single-ip',
+    maxAllowed: max, proxies: p, perIpCap: perIpCap(cap, p), mode: isRotating() && p ? 'rotating-proxy' : (p ? 'turbo-proxies' : 'single-ip'),
     minGapMs: gapFor(perIpCap(cap, p)),
   };
 }
@@ -177,7 +180,7 @@ export function paceStatus(now = Date.now()) {
   return {
     hourlyCap: cap,
     maxAllowed: maxAllowedRate(),
-    mode: p ? 'turbo-proxies' : 'single-ip',
+    mode: isRotating() && p ? 'rotating-proxy' : (p ? 'turbo-proxies' : 'single-ip'),
     proxies: p,
     perIpCap: bic,
     usedLastHour: inHour.length,
