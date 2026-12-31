@@ -59,7 +59,14 @@ export function startFarm({ root = process.cwd(), batch = 20, headless = true } 
   const script = path.join(r, 'bin', 'm-todo.js');
   const args = [script, 'farm', 'run', '--batch', String(Math.max(1, Math.min(100, parseInt(batch, 10) || 20)))];
   if (headless) args.push('--headless');
-  const child = spawn(process.execPath, args, { cwd: r, detached: true, stdio: 'ignore', windowsHide: true });
+  // janela de TERMINAL visivel com os logs em tempo real; a automacao (navegador) roda headless/escondida
+  let child;
+  if (process.platform === 'win32') {
+    const cmdline = '"' + process.execPath + '" ' + args.map(a => '"' + a + '"').join(' ');
+    child = spawn('cmd', ['/c', 'start', 'M-TODO FARM', 'cmd', '/k', cmdline], { cwd: r, detached: true, stdio: 'ignore', windowsHide: false });
+  } else {
+    child = spawn(process.execPath, args, { cwd: r, detached: true, stdio: 'ignore' });
+  }
   child.unref();
   const p = farmPaths(r);
   try { fs.mkdirSync(p.dir, { recursive: true }); fs.writeFileSync(p.pid, String(child.pid)); fs.writeFileSync(p.status, JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString(), cycles: 0, criadas: 0, ativadas: 0 }, null, 2)); } catch {}
