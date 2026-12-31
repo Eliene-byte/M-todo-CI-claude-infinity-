@@ -6,8 +6,9 @@ import { Pool } from './pool.js';
 import { gotoClaude } from '../connectors/claude.js';
 import { newestMessage } from './inbox.js';
 import { paceWait } from './pace.js';
-import { listProxies } from './proxies.js';
+import { listProxies, coolingBuckets, freeBuckets } from './proxies.js';
 import { launchPersistent } from './antidetect.js';
+import { pickDomain, extraDomains } from './domains.js';
 
 // criar um contexto headless por bucket/IP (proxy) para a geracao — reaproveita o mesmo browser por IP
 export function makeGenLauncher({ root = process.cwd(), headless = true, log = () => {} } = {}) {
@@ -68,7 +69,9 @@ export async function newEmail() {
     const d = Math.floor(Math.random() * 5) + 4;
     u += String(Math.floor(Math.random() * (10 ** d - 10 ** (d - 1)) + 10 ** (d - 1)));
     if (!/^[a-z]+[0-9]{4,8}$/.test(u)) continue;
-    const dom = DOMAINS[Math.floor(Math.random() * DOMAINS.length)];
+    // sorteia entre os dominios do inboxzu e dominios extras de outra fonte (diversifica o sinal)
+    let dom = DOMAINS[Math.floor(Math.random() * DOMAINS.length)];
+    try { const picked = await pickDomain(); if (picked && picked.domain) dom = picked.domain; } catch {}
     return u + '@' + dom;
   }
   throw new Error('nao consegui gerar email (names.js sem nomes validos)');
@@ -78,6 +81,9 @@ export async function newestLink(email) {
   const m = await newestMessage(email).catch(() => null);
   return m && (m.link || m.code) ? m : null;
 }
+
+// o dominio do e-mail foi recusado pelo Claude? (dominio queimado) -> troca o e-mail por um de outro dominio
+function emailRejected(err) { return /recusado|rejected|invalido|inválido|not allowed|domain/i.test(String((err && err.message) || err || '')); }
 
 export async function newestMail(email) {
   return newestLink(email);
@@ -117,6 +123,67 @@ export async function createAccounts(page, target, { addToPool = true, log = con
   }
   const maxAttempts = want * maxFactor;
   let attempts = 0;
+  let assigned = 0;
+
+  // helper de 1 conta (dispara -> captura link/codigo -> grava no pool)
+  async function genOne(slot, tag, isBurst = false) {
+    let pg = page;
+    if (launchPage) pg = (await launchPage(slot.bucket)).page;
+    let email = await newEmail();
+    let magic = null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await sendMagicLink(pg, email, (m) => log && log(m));
+      } catch (e) {
+        lastErr = e;
+        // dominio recusado (queimado): tenta de novo com outro dominio extra se existir
+        if (emailRejected(e)) {
+          const ex = extraDomains().filter(d => !email.endsWith('@' + d));
+          const local = email.split('@')[0];
+          if (ex.length && attempt === 0) { email = local + '@' + ex[Math.floor(Math.random() * ex.length)]; log('  ↻ dominio recusado — tentando ' + email.split('@')[1]); continue; }
+        }
+      }
+      let wait = 700;
+      for (let w = 0; w < 18; w++) {
+        magic = await newestLink(email);
+        if (magic) break;
+        await sleep(wait);
+        wait = Math.min(Math.round(wait * 1.45), 4000);
+      }
+      if (magic) break;
+    }
+    if (!magic) {
+      log('  ! ' + (tag || '') + ' ' + email + ' sem link/codigo' + (lastErr ? ' (' + String((lastErr && lastErr.message) || lastErr).slice(0, 100) + ')' : '') + ' - tentativa ' + attempts + '/' + maxAttempts);
+      return null;
+    }
+    assigned++;
+    const label = tag || ('[' + (count() + 1) + '/' + want + ']');
+    if (pool) pool.add({ provider: 'claude', email, magicLink: magic.link || null, code: magic.code || null, proxyBucket: slot.bucket });
+    const got = magic.link ? magic.link.slice(0, 42) + '…' : ('codigo ' + magic.code);
+    log('  ✓ ' + label + ' ' + email + '  (' + got + ')' + (isBurst ? ' ⚡ip#' + slot.bucket : ''));
+    const item = { email, magicLink: magic.link || null, code: magic.code || null };
+    out.push(item);
+    return item;
+  }
+
+  // ---- RAJADA INICIAL (so com proxies): dispara 1 vaga por IP livre em paralelo (ex.: 6 proxies = 6 contas
+  //      aprovadas em ~15-20s). Cada IP continua <= 15/h; o pace distribui o resto no ritmo normal.
+  const burst = [];
+  if (pace && launchPage) {
+    const free = freeBuckets().slice(0, Math.max(0, want - count()));
+    if (free.length) {
+      log('  ⚡ rajada inicial: ' + free.length + ' IP(s) livre(s) disparando em paralelo');
+      await Promise.all(free.map(async (b) => {
+        let slot = { bucket: b };
+        try { slot = await paceWait('gen', { log: (m) => log && log(m), bucket: b }); } catch { return; }
+        try { burst.push(await genOne(slot, null, true)); } catch (e) { log('  ! rajada ip#' + b + ' falhou: ' + String((e && e.message) || e).slice(0, 100)); }
+      }));
+      const okBurst = burst.filter(Boolean);
+      log('  ⚡ rajada: ' + okBurst.length + '/' + free.length + ' conta(s) gerada(s) de uma vez');
+    }
+  }
+
   while (count() < want && attempts < maxAttempts) {
     attempts++;
     const n = count() + 1;
@@ -126,36 +193,7 @@ export async function createAccounts(page, target, { addToPool = true, log = con
       // com proxies: escolhe o IP com vaga mais cedo e dispara pelo browser daquele proxy
       let slot = { bucket: 0 };
       if (pace) slot = await paceWait('gen', { log: (m) => log && log(m) });
-      let pg = page;
-      if (launchPage) pg = (await launchPage(slot.bucket)).page;
-      const email = await newEmail();
-      let magic = null;
-      let lastErr = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          await sendMagicLink(pg, email, (m) => log && log(m));
-          // Claude nao exige mais captcha - segue direto para pegar o e-mail
-        } catch (e) { lastErr = e; }
-        let wait = 700;
-        for (let w = 0; w < 18; w++) {
-          magic = await newestLink(email);
-          if (magic) break;
-          await sleep(wait);
-          wait = Math.min(Math.round(wait * 1.45), 4000);
-        }
-        if (magic) break;
-      }
-      if (!magic) {
-        log('  ! ' + tag + ' ' + email + ' sem link/codigo' + (lastErr ? ' (' + String((lastErr && lastErr.message) || lastErr).slice(0, 100) + ')' : '') + ' - tentativa ' + attempts + '/' + maxAttempts);
-        continue;
-      }
-      if (pool) {
-        try { pool.add({ provider: 'claude', email, magicLink: magic.link || null, code: magic.code || null, proxyBucket: slot.bucket }); }
-        catch (e) { log('  ! ' + tag + ' ' + email + ' ignorado: ' + String((e && e.message) || e).slice(0, 80)); continue; }
-      }
-      const got = magic.link ? magic.link.slice(0, 42) + '…' : ('codigo ' + magic.code);
-      log('  ✓ ' + tag + ' ' + email + '  (' + got + ')');
-      out.push({ email, magicLink: magic.link || null, code: magic.code || null });
+      await genOne(slot, tag, false);
     } catch (e) {
       log('  ! tentativa ' + attempts + '/' + maxAttempts + ' falhou: ' + String((e && e.message) || e).slice(0, 140));
     }
