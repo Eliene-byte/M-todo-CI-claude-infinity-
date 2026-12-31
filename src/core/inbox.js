@@ -1,23 +1,36 @@
-// src/core/inbox.js — le o inboxzu e devolve o e-mail mais novo do Claude com link e/ou codigo
+// src/core/inbox.js - le o inboxzu e devolve o e-mail mais novo do Claude com link e/ou codigo
 // Usado pelo gerador (guarda o link/codigo no pool) e pelo login (abre o link ou cola o codigo).
 const INBOX = 'https://inboxzu.com/mail';
 
-function stripHtml(html) {
-  return String(html || '')
-    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|tr|li|h\d)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
+const ENT = {
+  aacute: '\u00e1', agrave: '\u00e0', acirc: '\u00e2', atilde: '\u00e3', auml: '\u00e4',
+  eacute: '\u00e9', egrave: '\u00e8', ecirc: '\u00ea', iacute: '\u00ed', iuml: '\u00ef',
+  oacute: '\u00f3', ocirc: '\u00f4', otilde: '\u00f5', uacute: '\u00fa', uuml: '\u00fc',
+  ccedil: '\u00e7', ntilde: '\u00f1',
+};
+
+function decodeEntities(s) {
+  return String(s || '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return ' '; } })
+    .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(parseInt(d, 10)); } catch { return ' '; } })
+    .replace(/&([a-z]+);/gi, (m, name) => ENT[name.toLowerCase()] || m)
     .replace(/&nbsp;/gi, ' ')
-    .replace(/&aacute;/gi, 'á').replace(/&agrave;/gi, 'à').replace(/&acirc;/gi, 'â').replace(/&atilde;/gi, 'ã')
-    .replace(/&eacute;/gi, 'é').replace(/&ecirc;/gi, 'ê').replace(/&iacute;/gi, 'í').replace(/&oacute;/gi, 'ó')
-    .replace(/&ocirc;/gi, 'ô').replace(/&otilde;/gi, 'õ').replace(/&uacute;/gi, 'ú').replace(/&ccedil;/gi, 'ç')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#39;|&apos;/gi, "'");
+}
+
+function stripHtml(html) {
+  return decodeEntities(
+    String(html || '')
+      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|tr|li|h\d|table|td)>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+  )
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n+/g, '\n')
     .trim();
@@ -27,14 +40,16 @@ function pickCode(text) {
   const t = String(text || '');
   // tira URLs para nao confundir numeros do token com codigo
   const clean = t.replace(/https?:\/\/[^\s"'<>]+/gi, ' ');
+  // rotulo: codigo / código / code / verification / verify / pin / otp
+  const label = '(?:c[o\u00f3]digo|code|verifica(?:r|tion)|verifica[c\u00e7][a\u00e3]o|pin|otp|token)';
   // codigo numerico, inclusive com espaco/hifen no meio (ex.: "730 155" ou "482-913")
-  const numLabel = clean.match(/(?:c[oó]digo|código|code|verifica(?:r|ção|tion)|pin|otp)[^\dA-Za-z]{1,40}(\d(?:[ -]?\d){3,8})\b/i);
+  const numLabel = clean.match(new RegExp(label + '[^\\dA-Za-z]{1,40}(\\d(?:[ -]?\\d){3,8})\\b', 'i'));
   if (numLabel && numLabel[1]) {
     const only = numLabel[1].replace(/[ -]/g, '');
     if (only.length >= 4 && only.length <= 8) return only;
   }
   // codigo alfanumerico rotulado (precisa ter ao menos um digito para nao pegar a palavra "code")
-  const alnum = clean.match(/(?:c[oó]digo|código|code|verifica(?:r|ção|tion)|pin|otp|token)[^\dA-Za-z]{1,40}(?=[A-Za-z0-9]*\d)([A-Za-z0-9]{4,8})\b/i);
+  const alnum = clean.match(new RegExp(label + '[^\\dA-Za-z]{1,40}(?=[A-Za-z0-9]*\\d)([A-Za-z0-9]{4,8})\\b', 'i'));
   if (alnum && alnum[1]) return alnum[1];
   // fallback: qualquer numero de 6 digitos isolado
   const six = clean.match(/\b(\d{6})\b/);
@@ -46,7 +61,7 @@ function pickLinks(html) {
   const h = String(html || '');
   const raw = h.match(/https?:\/\/[^\s"'<>]+/gi) || [];
   for (const u of raw) {
-    const link = u.replace(/&amp;/g, '&').replace(/[),.;]+$/, '');
+    const link = decodeEntities(u).replace(/[),.;]+$/, '');
     if (/claude\.ai\/(magic-link|login|oauth|auth)/i.test(link) || /anthropic\.com\/(auth|login)/i.test(link)) out.push(link);
   }
   // links escondidos em redirects do inboxzu (ex.: ?url=...)
@@ -57,7 +72,7 @@ function pickLinks(html) {
       if (/^https?:\/\/([a-z0-9-]+\.)*claude\.ai\//i.test(v)) out.push(v);
     } catch {}
   }
-  // links em texto puro
+  // links em texto puro (inclusive sem https)
   for (const m of stripHtml(h).matchAll(/(?:https?:\/\/)?(?:www\.)?claude\.ai\/magic-link#[^\s"'<>]+/gi)) {
     out.push(m[0].startsWith('http') ? m[0] : 'https://' + m[0]);
   }
@@ -76,11 +91,10 @@ export async function newestMessage(email, inboxUrl = INBOX) {
     j = await r.json();
   } catch { return null; }
   if (!j || !j.success || !Array.isArray(j.emails) || !j.emails.length) return null;
-  const msgs = j.emails
-    .filter((m) => /link seguro|secure link|claude|anthropic|c[oó]digo|verification|verify|login|entrar/i.test((m.subject || '') + ' ' + (m.sender || '')))
-    .sort((a, b) => Number(b.id) - Number(a.id));
-  if (!msgs.length) return null;
-  for (const m of msgs.slice(0, 3)) {
+  const all = [...j.emails].sort((a, b) => Number(b.id) - Number(a.id));
+  const matched = all.filter((m) => /link seguro|secure link|claude|anthropic|c[o\u00f3]digo|verification|verify|login|entrar/i.test((m.subject || '') + ' ' + (m.sender || '')));
+  const msgs = matched.length ? matched : all;
+  for (const m of msgs.slice(0, 4)) {
     try {
       const d = await (await fetch(inboxUrl + '?email=' + encodeURIComponent(email) + '&id=' + m.id, { headers: { accept: 'application/json', 'cache-control': 'no-store' } })).json();
       const mail = d && d.email;
