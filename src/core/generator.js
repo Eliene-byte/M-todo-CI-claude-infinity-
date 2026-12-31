@@ -12,6 +12,7 @@ import { launchPersistent } from './antidetect.js';
 // criar um contexto headless por bucket/IP (proxy) para a geracao — reaproveita o mesmo browser por IP
 export function makeGenLauncher({ root = process.cwd(), headless = true, log = () => {} } = {}) {
   const proxies = listProxies();
+  // perfis de geracao recentes (mtime <= 24h) => conta nova = modo AQUECIMENTO no primeiro login
   const ctxs = new Map();
   const launch = async (bucket) => {
     const b = Number.isInteger(bucket) && bucket >= 0 && bucket < proxies.length ? bucket : 0;
