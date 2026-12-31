@@ -32,7 +32,7 @@ function usage() {
   console.log('  rotate [--provider claude] [--parallel 1] [--force]');
   console.log('  login --id ID');
   console.log('  vault save --pass S | vault load --pass S');
-  console.log('  captcha [status|set --provider X --key Y|clear]  captcha automatico (capsolver/2captcha/anticaptcha)');
+  console.log('  captcha [status|set --provider X --key Y|clear]  opcional/legado - o Claude nao exige mais captcha');
   console.log('  camoucat [status|fetch [--force] [--conns N]]  browser do Camoucat: pula se ja baixado, senao baixa rapido (paralelo+espelho)');
   console.log('  daemon [status|start [--target N] [--interval MIN] [--headless]|install [--autostart] [--task]|uninstall|stop|log|run]  modo continuo em segundo plano (so inicia agora; --autostart p/ iniciar com o Windows)');
   console.log('  doctor                                 diagnostico: rede, WARP, playwright, captcha, camoucat, pool');
