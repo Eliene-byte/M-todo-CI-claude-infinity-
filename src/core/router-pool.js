@@ -30,9 +30,10 @@ export async function routerStep({ provider = 'claude', parallel = 1, target = n
         out.rotated.push(r);
         if (r && r.ok) {
           if (r.name) p.setName(acc.id, r.name);
+          p.markOk(acc.id);
           p.markActive(acc.id, r.org || null);
         } else if (r && r.exhausted) p.markExhausted(acc.id, r.exhaustedReason || r.reason || 'limite');
-        else p.markFailed(acc.id);
+        else p.markFailed(acc.id, { soft: true, reason: r && (r.error || r.reason) });
       }
     } else {
       out.rotated = await runPool(provider, parallel, { ...poolOpts, caveman, headless });
@@ -42,7 +43,13 @@ export async function routerStep({ provider = 'claude', parallel = 1, target = n
   }
 
   // 2) se nao sobrou nenhuma disponivel -> todas esgotaram -> cria mais
-  if (out.available === 0) {
+  //    MAS: se o que sobrou sao contas em geladeira/transitorio (nao esgotadas), espera esfriar em vez de criar
+  const exhaustedReal = pool.exhaustedAccounts(provider).length;
+  const totalReal = pool.byProvider(provider).filter(a => a.email).length;
+  const transientOnly = out.available === 0 && exhaustedReal < totalReal;
+  if (transientOnly) {
+    log('  ⟳ rodada: contas temporariamente fora (geladeira/falha transitoria) — aguardando esfriar, sem gerar mais');
+  } else if (out.available === 0) {
     // quantas contas tem no pool (com ou sem email) e quantas vagas o alvo ainda permite
     const totalSlots = pool.byProvider(provider).length;
     const before = pool.readyCount(provider);
