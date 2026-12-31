@@ -9,6 +9,7 @@ import { launchPersistent } from '../core/antidetect.js';
 import { resolve as resolveCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 import { paceWait } from '../core/pace.js';
+import { listProxies, proxyForBucket, proxyIndexOf } from '../core/proxies.js';
 import { restoreCookies, saveCookiesFromContext, hasCookies, switchAccount } from '../core/cookies.js';
 
 const require = createRequire(import.meta.url);
@@ -75,15 +76,21 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
   }
 
   const usingShared = !!(sharedCtx && sharedPage && !sharedPage.isClosed());
+  // proxy/IP da conta: mesmo bucket usado na geracao (ou hash do id se nao tiver)
+  const proxies = listProxies();
+  const bucket = usingShared ? 0 : (proxies.length
+    ? (Number.isInteger(account.proxyBucket) ? ((account.proxyBucket % proxies.length) + proxies.length) % proxies.length : proxyIndexOf(account.id))
+    : 0);
+  const accountProxy = usingShared ? null : proxyForBucket(bucket);
   let ctx, page;
   if (usingShared) {
     ctx = sharedCtx; page = sharedPage;
     step('2/5', 'trocando de conta no navegador aberto (sem fechar aba)…');
   } else {
-    step('2/5', 'abrindo a aba (visivel)…');
+    step('2/5', 'abrindo a aba (visivel)…' + (accountProxy ? ' · proxy ip#' + bucket + ' ' + accountProxy.server : ''));
     let launched;
     try {
-      launched = await launchPersistent(profileDir('claude', account.id), { headless, log: (m) => step('2/5', m) });
+      launched = await launchPersistent(profileDir('claude', account.id), { headless, log: (m) => step('2/5', m), proxy: accountProxy });
     } catch (e) {
       return { id: account.id, provider: 'claude', ok: false, error: String(e.message || e) };
     }
@@ -133,8 +140,8 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     // NAO espera captcha aqui: a pagina ainda esta em branco (sem captcha).
     // O captcha e tratado dentro do login, depois do clique em "Continuar com e-mail".
 
-    // ritmo anti-ban: espacamento + teto por hora antes de cada login/ativacao
-    if (pace) await paceWait('login', { log: (m) => step('3/5', String(m).trim()) });
+    // ritmo anti-ban: espacamento + teto por hora POR IP antes de cada login/ativacao
+    if (pace) await paceWait('login', { log: (m) => step('3/5', String(m).trim()), bucket });
 
     step('3/5', 'login: digitando ' + account.email + ' e enviando o link');
     const accWithName = { ...account, name: name || account.name || null };
@@ -173,7 +180,8 @@ export async function runPool(provider, parallel = 1, opts = {}) {
   const shared = provider === 'claude' && opts.sharedBrowser !== false && !opts.sharedCtx;
   let sharedCtx = null, sharedPage = null;
   if (shared) {
-    const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: opts.headless === true, log: (m) => step('2/5', m) });
+    const appProxy = opts.proxy !== undefined ? opts.proxy : (listProxies()[0] || null);
+    const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app'), { headless: opts.headless === true, log: (m) => step('2/5', m), proxy: appProxy });
     sharedCtx = launched.context;
     sharedPage = sharedCtx.pages()[0] || await sharedCtx.newPage();
     sharedPage.on('console', (msg) => { if (/gateway|cloudflare|warp/i.test(msg.text())) warn('page: ' + msg.text().slice(0, 120)); });
