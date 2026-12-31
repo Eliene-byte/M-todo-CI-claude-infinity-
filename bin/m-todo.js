@@ -16,6 +16,7 @@ import * as cloudAuth from '../src/core/cloudauth.js';
 import * as lite from '../src/core/lite.js';
 import * as autotune from '../src/core/autotune.js';
 import * as rapid from '../src/core/rapid.js';
+import * as packlock from '../src/core/packlock.js';
 import { syncConversations, listConversations } from '../src/core/conversations.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
@@ -60,6 +61,7 @@ function usage() {
   console.log('  lite [on|off|status]                   modo economia p/ notebook fraco (1 browser, sem humanize, menos CPU)');
   console.log('  autotune [--profile eco|lite|normal]   identifica o notebook (CPU/RAM/disco/GPU) e escolhe o perfil sozinho');
   console.log('  rapid [on|off]                         modo ULTRA RAPIDO: encurta esperas do fluxo (o teto anti-ban do pace continua)');
+  console.log('  pack [seal|unseal|export|import] --pass S  cifra/restaura os segredos do app (contas+cookies+conversas) com sua senha');
   console.log('  conversas sync [--id ID] | conversas list   salva as conversas das contas localmente (.m-todo/conversations)');
   console.log('  cloud login [--client-id ID]           login com DISCORD (OAuth2 user, sem bot): abre o navegador e autoriza (scope identify)');
   console.log('  cloud login-status | cloud dir [--dir PASTA]   quem esta logado / pasta de nuvem do backup (OneDrive/Drive/Dropbox)');
@@ -177,6 +179,16 @@ async function main() {
       const sub = argv[1] || 'status';
       if (sub === 'on' || sub === 'off') out({ ok: true, ...rapid.setRapid(sub === 'on'), ...rapid.rapidStatus() });
       else out(rapid.rapidStatus());
+      break;
+    }
+    case 'pack': {
+      const sub = argv[1] || 'export';
+      const pass = flag('pass');
+      if (!pass) throw new Error('use --pass SUA_SENHA');
+      if (sub === 'export') out(packlock.packSecrets(pass, flag('out') || null));
+      else if (sub === 'import') out(packlock.unpackSecrets(pass, flag('file') || null));
+      else if (sub === 'seal') out(packlock.sealConfig(pass));
+      else console.log('pack export|import|seal --pass S');
       break;
     }
     case 'autotune': {
