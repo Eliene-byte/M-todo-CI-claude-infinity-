@@ -10,8 +10,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { load, save, log as stateLog } from './state.js';
 import { Pool } from './pool.js';
-import { createAccounts, makeGenLauncher } from './generator.js';
-import { runAccount } from '../workers/pool-worker.js';
 import { routerStep } from './router-pool.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -242,69 +240,21 @@ export async function runDaemon(opts = {}) {
     let s = load();
     if (!Array.isArray(s.accounts)) s.accounts = [];
     const tgt = clampTarget(opts.target || s.target || s.total || target);
-    const have = s.accounts.filter((a) => a.provider === 'claude' && a.email).length;
-    say('ciclo ' + n + ': pool ' + have + '/' + tgt);
-    // --- roteador: esgotou uma conta? vai pra proxima; esgotou todas? cria mais e reativa ---
-    try {
-      const pool = new Pool();
-      const avail = pool.available('claude').filter(a => a.email).length;
-      const exh = pool.exhaustedAccounts('claude').length;
-      say('  contas disponiveis=' + avail + ' esgotadas(em geladeira)=' + exh);
-      if (avail === 0) {
-        say('  todas esgotaram — roteador vai criar contas novas');
-      }
-      const r = await routerStep({ parallel: 1, target: tgt, caveman: true, headless, log: (m) => say('  ' + String(m).trim()) });
-      say('  rodada: rotacionadas=' + r.rotated.length + ' esgotadas=' + r.exhausted + ' criadas=' + r.generated + ' disponiveis=' + r.available);
-      if (r.available === 0) return;
-      // ainda ha contas disponiveis: o roteador ja rotacionou/ativou — segue o ciclo normal (geracao se faltar)
-    } catch (e) {
-      say('  roteador falhou: ' + String((e && e.message) || e).slice(0, 140) + ' — seguindo o ciclo normal');
-    }
-    if (have < tgt) {
-      const gen = makeGenLauncher({ root, headless, log: (m) => say('  ' + m) });
-      try {
-        // gera em segundo plano; com proxies cada bucket/IP usa o proprio browser headless
-        await createAccounts(null, tgt, { log: (m) => say(String(m)), launchPage: gen.launch });
-      } catch (e) {
-        say('geracao falhou: ' + String((e && e.message) || e).slice(0, 160));
-      } finally {
-        await gen.closeAll().catch(() => {});
-      }
-      s = load();
-      s.target = tgt;
-      stateLog(s, 'daemon-gen', { target: tgt });
-      save(s);
-    } else {
-      say('pool no alvo — nada a gerar');
-    }
-    // ativa contas com e-mail que ainda nao tem org (pula falhas recentes < 6h)
+    // --- roteador por ONDA: opera so nas contas novas da onda atual; onda esgotou -> cria onda nova com tgt contas ---
     const pool = new Pool();
-    const now = Date.now();
-    const pending = pool.byProvider('claude').filter((a) => {
-      if (!a.email || a.org || a.active) return false;
-      if (a.failedAt && now - Date.parse(a.failedAt) < 6 * 3600 * 1000) return false;
-      return true;
-    });
-    if (!pending.length) {
-      say('nenhuma conta pendente de ativacao');
-    } else {
-      say('ativando ' + pending.length + ' conta(s) pendente(s)...');
-      for (const acc of pending) {
-        if (stopping) break;
-        try {
-          const r = await runAccount(acc, { headless, keepOpenOnFail: false, captchaTimeoutMs: 120000 });
-          if (r && r.ok) {
-            if (r.name) pool.setName(acc.id, r.name);
-            pool.markOk(acc.id);
-            pool.markActive(acc.id, r.org || null);
-            say('  ativa: ' + acc.email + (r.name ? ' · ' + r.name : '') + ' (org ' + String(r.org || '').slice(0, 8) + ')' + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : ''));
-          }
-          else { pool.markFailed(acc.id, { soft: true, reason: r && (r.error || r.reason) }); say('  falhou (transitorio): ' + acc.email + ' — ' + String(r && r.error || 'sem org').slice(0, 120)); }
-        } catch (e) {
-          pool.markFailed(acc.id, { soft: true, reason: String((e && e.message) || e) });
-          say('  erro em ' + acc.email + ': ' + String((e && e.message) || e).slice(0, 120));
-        }
-      }
+    const wave = pool.currentWave();
+    const waveId = wave ? wave.id : null;
+    const waveCount = waveId ? pool.waveAccounts(waveId, 'claude').length : 0;
+    const avail = waveId ? pool.available('claude', { waveId }).filter(a => a.email).length : 0;
+    say('ciclo ' + n + ': onda=' + (waveId || 'nenhuma') + ' contas_novas=' + waveCount + '/' + (wave ? wave.target : tgt) + ' disponiveis=' + avail + ' (antigas nao contam)');
+    if (!waveId) say('  sem onda ativa — roteador vai criar ' + tgt + ' conta(s) NOVA(S)');
+    else if (avail === 0) say('  onda esgotou/sem disponiveis — roteador decide (espera esfriar ou cria onda nova)');
+    try {
+      const r = await routerStep({ parallel: 1, target: tgt, caveman: true, headless, log: (m) => say('  ' + String(m).trim()) });
+      say('  rodada: onda=' + (r.waveId || '-') + ' rotacionadas=' + r.rotated.length + ' esgotadas=' + r.exhausted + ' criadas=' + r.generated + ' disponiveis=' + r.available);
+      const cur = load(); cur.target = tgt; save(cur);
+    } catch (e) {
+      say('  roteador falhou: ' + String((e && e.message) || e).slice(0, 140));
     }
   };
 
