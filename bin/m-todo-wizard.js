@@ -9,7 +9,14 @@ import { writeVault, hasVault } from '../src/core/vault.js';
 import { saveConfig as saveCaptchaConfig, config as captchaConfig } from '../src/core/solver.js';
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-const ask = (q) => new Promise(res => rl.question(q, a => res(a.trim())));
+let rlClosed = false;
+rl.on('close', () => { rlClosed = true; });
+const ask = (q) => new Promise((res) => {
+  if (rlClosed) return res('');
+  try {
+    rl.question(q, (a) => res(String(a || '').trim()));
+  } catch { res(''); }
+});
 
 const C = {
   clay: '\x1b[38;5;173m', ink: '\x1b[38;5;252m', dim: '\x1b[38;5;244m', off: '\x1b[0m', bold: '\x1b[1m',
@@ -26,8 +33,14 @@ function banner() {
 async function main() {
   banner();
   const name = await ask(C.ink + '  Seu nome: ' + C.off);
-  const nStr = await ask(C.ink + '  Quantas contas no pool? [1-60]: ' + C.off);
-  const total = Math.max(1, Math.min(60, parseInt(nStr || '1', 10) || 1));
+  let total = 1;
+  for (let tries = 0; tries < 20; tries++) {
+    const nStr = await ask(C.ink + '  Quantas contas no pool? [1-60]: ' + C.off);
+    if (nStr === '') { total = 1; break; }
+    if (!/^[0-9]+$/.test(nStr)) { console.log(C.dim + '  ! digite so numeros (1 a 60)' + C.off); continue; }
+    total = Math.max(1, Math.min(60, parseInt(nStr, 10)));
+    break;
+  }
   console.log(C.dim + '  Captcha automatico (opcional): capsolver / 2captcha / anticaptcha — deixe vazio para resolver manualmente' + C.off);
   const capProv = (await ask(C.ink + '  Servico de captcha [enter = manual]: ' + C.off)).toLowerCase();
   if (capProv && /capsolver|2captcha|anticaptcha|cap|2c|anti/.test(capProv)) {
@@ -38,7 +51,7 @@ async function main() {
     }
   }
   const pass = await ask(C.ink + '  Senha do cofre (salva tudo cifrado): ' + C.off);
-  if (!pass) { console.log(C.dim + '  cancelado (senha vazia)' + C.off); rl.close(); return; }
+  if (!pass) { console.log(C.dim + '  cancelado (senha vazia)' + C.off); rl.close(); process.exitCode = 2; return; }
 
   const state = load();
   state.owner = name || 'voce';
@@ -62,4 +75,4 @@ async function main() {
   console.log('');
   rl.close();
 }
-main().catch(e => { console.error(e.message); process.exit(1); });
+main().catch(e => { console.error(''); console.error('ERRO no wizard: ' + String((e && e.message) || e)); process.exitCode = 1; });
