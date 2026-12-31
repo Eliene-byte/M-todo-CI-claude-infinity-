@@ -69,6 +69,12 @@ lista de proxies, cada conta usa um proxy fixo (bucket guardado no pool) e o tet
   saem pelo mesmo IP);
 - proxy por conta + fingerprint Camoucat por perfil + WebRTC sem vazamento de UDP no Chromium.
 
+**Ritmo maximo por minuto**: `node bin/m-todo.js max` (ou `max N` / `--per-min N`) poe no
+maximo permitido para os proxies que voce tem — o teto duro e **15/h por IP** (1 conta a cada ~4 min
+por IP), entao `N proxies × 15/h` = `N/4` contas/min. Sem proxy = 0.33/min (20/h). Pedir mais que
+isso e' clampado com aviso; para "+" contas/min a unica alavanca real e' mais proxies (ex.: 12
+proxies -> 3/min, 24 proxies -> 6/min), com 1 conta por IP por vez.
+
 ```bash
 # 1) coloque seus proxies (1 por linha: http://user:pass@host:port, socks5://... ou host:port:user:pass)
 node bin/m-todo.js proxies add --file proxies.txt
