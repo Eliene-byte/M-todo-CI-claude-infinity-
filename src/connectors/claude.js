@@ -88,14 +88,14 @@ export async function submitEmailAndWait(page, email, onStep, { tries = 4 } = {}
     () => [...document.querySelectorAll('iframe')].some(f => /hcaptcha/i.test(f.src || '')),
     { timeout: 15000 }
   ).catch(() => {});
-  await sleep(2200 + Math.floor(Math.random() * 900));
+  await sleep(Math.max(800, fast(2200)) + Math.floor(Math.random() * 300));
   const inp = page.locator('input[type=email], input[name=email], input[autocomplete=email]').first();
   await inp.waitFor({ timeout: 30000 });
   await inp.click({ timeout: 10000 }).catch(() => {});
   await inp.fill('').catch(() => {});
   log('digitando o e-mail');
   await page.keyboard.type(email, { delay: 25 + Math.floor(Math.random() * 30) }).catch(async () => { await inp.fill(email).catch(() => {}); });
-  await sleep(350 + Math.floor(Math.random() * 450));
+  await sleep(fast(350) + Math.floor(Math.random() * 150));
   for (let a = 1; a <= tries; a++) {
     const btn = page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first();
     if (!(await btn.count().catch(() => 0))) {
@@ -119,7 +119,7 @@ export async function submitEmailAndWait(page, email, onStep, { tries = 4 } = {}
     }
     if (r === 'verify') {
       log('verificacao do navegador falhou — aguardando e tentando de novo (' + a + '/' + tries + ')');
-      await sleep(2500 + a * 1500);
+      await sleep(Math.max(900, fast(2500 + a * 1500)));
       continue;
     }
     const st = await loginState(page);
@@ -704,7 +704,7 @@ export async function login(page, account, opts = {}) {
   // pega o e-mail mais novo do Claude no inbox (link e/ou codigo) — exige id MAIOR que o anterior (ignora link/codigo velho)
   let mail = null;
   let staleMail = null;
-  let waitMs = 700;
+  let waitMs = fast(700);
   for (let i = 0; i < 22 && !mail; i++) {
     const m = await newestMessage(email, opts.inboxUrl).catch(() => null);
     if (m) {
