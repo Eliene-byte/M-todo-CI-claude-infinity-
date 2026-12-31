@@ -12,6 +12,7 @@ import { addProxies, clearProxies, proxyStatus, listProxies, detectAllProxyGeo, 
 import { domainsStatus } from '../src/core/domains.js';
 import { routerStep, startRouter } from '../src/core/router-pool.js';
 import * as cloud from '../src/core/cloudstore.js';
+import * as cloudAuth from '../src/core/cloudauth.js';
 import { syncConversations, listConversations } from '../src/core/conversations.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +52,12 @@ function usage() {
   console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 15, max 20 sem proxy)');
   console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
   console.log('  loop [--parallel 1] [--target N] [--once] [--headless]  roteador por ONDA: esgotou a conta -> proxima; onda esgotou -> cria onda nova com N contas novas');
-  console.log('  cloud [setup|invite|push|pull|status|sync]  salva tudo no Discord: gera e COPIA o link de autorizacao pro navegador (contas+cookies+conversas)');
+  console.log('  task "pergunta" [--provider claude]    manda a tarefa no claude.ai; se o limite acabar no meio, troca de conta e CONTINUA (contingencia)');
+  console.log('  conversas sync [--id ID] | conversas list   salva as conversas das contas localmente (.m-todo/conversations)');
+  console.log('  cloud login [--client-id ID]           login com DISCORD (OAuth2 user, sem bot): abre o navegador e autoriza (scope identify)');
+  console.log('  cloud login-status | cloud dir [--dir PASTA]   quem esta logado / pasta de nuvem do backup (OneDrive/Drive/Dropbox)');
+  console.log('  cloud enc-push --pass SENHA | cloud enc-pull --pass SENHA   backup CIFRADO (AES-256-GCM) na pasta de nuvem (contas+cookies+conversas)');
+  console.log('  cloud [setup|dm|invite|push|pull|status|sync]  modo bot: salva tudo num canal/DM do Discord');
   console.log('  conversas [sync|list] [--id ID]        salva as conversas das contas (inclusive antigas) em .m-todo/conversations');
   console.log('  max [N]                                poe o ritmo no maximo de contas por minuto (N/min, limitado ao teto por IP = N*15/h)');
   console.log('  domains [add|clear]                    dominios de e-mail: 4 do inboxzu (principal) + extras que voce adicionar');
@@ -92,7 +98,21 @@ async function main() {
     }
     case 'cloud': {
       const sub = argv[1] || 'status';
-      if (sub === 'status') { out(cloud.status()); break; }
+      // ---- Login com Discord (OAuth2 user, sem bot) + backup cifrado em pasta de nuvem ----
+      if (sub === 'login') {
+        const r = await cloudAuth.loginDiscord({ clientId: flag('client-id') || flag('client'), port: parseInt(flag('port') || '53682', 10) || 53682, log: (m) => console.log(m) });
+        out(r);
+        break;
+      }
+      if (sub === 'login-status') { out(cloudAuth.authStatus()); break; }
+      if (sub === 'dir') {
+        if (flag('dir')) { out({ ok: true, backupDir: cloudAuth.setBackupDir(flag('dir')) }); break; }
+        out({ backupDir: cloudAuth.defaultBackupDir() });
+        break;
+      }
+      if (sub === 'enc-push') { out(cloudAuth.pushEncrypted({ passphrase: flag('pass'), dir: flag('dir') || null })); break; }
+      if (sub === 'enc-pull') { out(cloudAuth.pullEncrypted({ passphrase: flag('pass'), dir: flag('dir') || null, apply: !has('no-apply') })); break; }
+      if (sub === 'status') { out({ ...cloud.status(), auth: cloudAuth.authStatus() }); break; }
       if (sub === 'setup') {
         // configura o Discord e gera/copia o link de autorizacao JA no terminal (antes da automacao)
         const st = cloud.configure({ clientId: flag('client-id') || flag('client'), token: flag('token'), channelId: flag('channel') || flag('channel-id'), guildId: flag('guild'), userId: flag('user') || flag('user-id') });
@@ -137,6 +157,32 @@ async function main() {
         break;
       }
       console.log('conversas list | conversas sync [--id ID]');
+      break;
+    }
+    case 'task': {
+      // manda uma tarefa (pergunta) no claude.ai com contingencia: limite acabou? troca de conta e continua
+      const prompt = argv.slice(1).filter(a => !a.startsWith('--')).join(' ').trim();
+      if (!prompt) throw new Error('uso: m-todo task "sua pergunta"');
+      const { runTaskWithFailover } = await import('../src/workers/pool-worker.js');
+      const r = await runTaskWithFailover(async (page) => {
+        const pm = page.locator('.ProseMirror').first();
+        await pm.waitFor({ timeout: 30000 });
+        await pm.click({ timeout: 8000 }).catch(() => {});
+        await page.keyboard.type(prompt, { delay: 8 + Math.floor(Math.random() * 17) });
+        await new Promise(res => setTimeout(res, 300));
+        const btn = page.locator('button[aria-label="Enviar mensagem"], button[aria-label="Send message"]').first();
+        if (await btn.count()) await btn.click({ timeout: 5000 }).catch(() => {}); else await page.keyboard.press('Enter');
+        // espera a resposta comecar (aparece "O Claude respondeu"/"Claude answered" OU texto novo)
+        const deadline = Date.now() + 180000;
+        let txt = '';
+        while (Date.now() < deadline) {
+          txt = await page.evaluate(() => document.body?.innerText || '').catch(() => '');
+          if (/O Claude respondeu|Claude answered/i.test(txt) && txt.length > 200) break;
+          await new Promise(res => setTimeout(res, 1200));
+        }
+        return { ok: true, done: /O Claude respondeu|Claude answered/i.test(txt), snippet: txt.slice(-400) };
+      }, { log: (m) => console.log('  ' + String(m).trim()) });
+      out({ ok: r.ok, account: r.account ? { id: r.account.id, email: r.account.email } : null, result: r.result || null, error: r.error || null });
       break;
     }
     case 'loop': {
