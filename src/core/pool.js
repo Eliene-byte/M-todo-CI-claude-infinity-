@@ -15,7 +15,9 @@ export function wasRecentlyGenerated() {
 export class Pool {
   constructor() { this.state = load(); }
   get accounts() { return this.state.accounts; }
-  add({ provider, email, magicLink, code, apiKey, profile, authJson, name, proxyBucket = null }) {
+  add({ provider, email, magicLink, code, apiKey, profile, authJson, name, proxyBucket = null, waveId = null }) {
+    // onda atual: contas novas recebem o waveId para o alvo contar SO as contas desta onda (antigas ignoradas)
+    const wid = waveId || (this.state.wave && this.state.wave.id) || null;
     if (provider === 'claude') {
       if (!email) throw new Error('conta claude precisa de email');
       const dupe = this.state.accounts.some(a => a.provider === 'claude' && a.email && a.email === email);
@@ -30,6 +32,7 @@ export class Pool {
         slot.active = false;
         slot.org = null;
         if (Number.isInteger(proxyBucket)) slot.proxyBucket = proxyBucket;
+        if (wid) slot.waveId = wid;
         slot.failedAt = null;
         slot.createdAt = new Date().toISOString();
         slot.fresh = true;   // conta nova: aquecer no primeiro login
@@ -40,10 +43,24 @@ export class Pool {
     const id = provider + ':' + (email || profile || Math.random().toString(36).slice(2, 8));
     if (this.state.accounts.some(a => a.id === id)) throw new Error('conta duplicada: ' + id);
     const acc = { id, provider, email: email || null, active: false, org: null, createdAt: new Date().toISOString() };
+    if (wid) acc.waveId = wid;
     if (provider === 'claude') { acc.magicLink = magicLink || null; acc.code = code || null; acc.name = name || null; if (Number.isInteger(proxyBucket)) acc.proxyBucket = proxyBucket; acc.fresh = true; }
     if (provider === 'codex') { acc.apiKey = apiKey || null; acc.profile = profile || null; if (authJson) acc.authJson = authJson; }
     this.state.accounts.push(acc); save(this.state); return acc;
   }
+  // ---- ondas (waves): cada rodada de criacao tem seu id; o alvo conta so as contas da onda atual ----
+  currentWave() { return this.state.wave || null; }
+  startWave(target) {
+    const id = 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+    this.state.wave = { id, target: Math.max(1, parseInt(target, 10) || 1), startedAt: new Date().toISOString() };
+    save(this.state);
+    return this.state.wave;
+  }
+  waveAccounts(waveId, provider = 'claude') {
+    if (!waveId) return [];
+    return this.state.accounts.filter(a => a.provider === provider && a.email && a.waveId === waveId);
+  }
+  waveCount(waveId, provider = 'claude') { return this.waveAccounts(waveId, provider).length; }
   remove(id) { this.state.accounts = this.state.accounts.filter(a => a.id !== id); save(this.state); }
   get(id) { return this.state.accounts.find(a => a.id === id) || null; }
   readyCount(provider = 'claude') { return this.state.accounts.filter(a => a.provider === provider && a.email).length; }
@@ -70,17 +87,20 @@ export class Pool {
     for (const a of this.state.accounts) if (a.id === id) { a.exhausted = true; a.exhaustedAt = new Date().toISOString(); a.exhaustedUntil = until; a.exhaustedReason = String(reason || '').slice(0, 160); a.active = false; }
     save(this.state); return this.get(id);
   }
-  /** Contas disponiveis para uso (nao esgotadas/em cooldown). */
-  available(provider = 'claude') {
+  /** Contas disponiveis para uso (nao esgotadas/em cooldown). Com waveId: so contas daquela onda. */
+  available(provider = 'claude', { waveId = null } = {}) {
     const now = Date.now();
     return this.state.accounts.filter(a => a.provider === provider && a.email
+      && (!waveId || a.waveId === waveId)
       && (!a.exhausted || (a.exhaustedUntil && Date.parse(a.exhaustedUntil) <= now))
       && !(a.coolUntil && Date.parse(a.coolUntil) > now));
   }
-  /** Contas esgotadas (aguardando esfriar). */
-  exhaustedAccounts(provider = 'claude') {
+  /** Contas esgotadas (aguardando esfriar). Com waveId: so contas daquela onda. */
+  exhaustedAccounts(provider = 'claude', { waveId = null } = {}) {
     const now = Date.now();
-    return this.state.accounts.filter(a => a.provider === provider && a.exhausted && (!a.exhaustedUntil || Date.parse(a.exhaustedUntil) > now));
+    return this.state.accounts.filter(a => a.provider === provider && a.email
+      && (!waveId || a.waveId === waveId)
+      && a.exhausted && (!a.exhaustedUntil || Date.parse(a.exhaustedUntil) > now));
   }
   /** Todos (ou uma provider) esgotados/as? */
   allExhausted(provider = 'claude') {
