@@ -8,7 +8,7 @@
 // Config em .m-todo/pace.json · eventos em memoria+disco (poda > 2h).
 import fs from 'node:fs';
 import path from 'node:path';
-import { listProxies } from './proxies.js';
+import { listProxies, coolingBuckets } from './proxies.js';
 
 export const HARD_MAX_PER_HOUR = 20;        // teto sem proxy (1 IP)
 export const DEFAULT_PER_HOUR = 15;
@@ -186,12 +186,17 @@ export function paceWait(kind = 'gen', { log = () => {}, minGap = null, bucket =
       const p = proxyCount();
       const cap = st.hourlyCap;
       const now = Date.now();
-      const candidates = p > 0 ? Array.from({ length: p }, (_, i) => i) : [0];
+      const candidates0 = p > 0 ? Array.from({ length: p }, (_, i) => i) : [0];
+      // proxies queimados (em cooldown) nao recebem conta nova; se TODOS estiverem em cooldown, volta a usar todos
+      const blocked = p > 0 ? coolingBuckets() : new Set();
+      let candidates = candidates0.filter(b => !blocked.has(b));
+      if (!candidates.length) candidates = candidates0;
       let chosen = null;
       if (Number.isInteger(bucket)) {
         chosen = bucket;
         if (p > 0 && chosen !== -1) chosen = ((chosen % p) + p) % p;
         if (p === 0) chosen = 0;
+        if (blocked.has(chosen)) chosen = candidates[0];
       } else if (p > 0) {
         let bestW = Infinity, bestUsed = Infinity;
         for (const b of candidates) {
