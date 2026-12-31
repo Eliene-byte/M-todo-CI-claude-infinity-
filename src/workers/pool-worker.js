@@ -12,6 +12,8 @@ import { paceWait } from '../core/pace.js';
 import { listProxies, proxyForBucket, proxyIndexOf, recordProxyBan, recordProxyOk, coolingBuckets } from '../core/proxies.js';
 import { checkAccountExhausted, attachUsageWatcher } from '../core/usage.js';
 import { restoreCookies, saveCookiesFromContext, hasCookies, switchAccount } from '../core/cookies.js';
+import { syncConversations } from '../core/conversations.js';
+import { syncCloud } from '../core/cloudstore.js';
 
 const require = createRequire(import.meta.url);
 
@@ -140,7 +142,10 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
             return { id: account.id, provider: 'claude', ok: false, exhausted: true, exhaustedReason: ex.reason, org: sw.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
           }
           await tidyShared(ctx, page);
-          return { id: account.id, provider: 'claude', ok: true, org: sw.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved };
+          // salva as conversas da conta (inclusive antigas) e sincroniza o cloud (Discord) se configurado
+          let conv = null; try { conv = await syncConversations(page, sw.org, account); } catch {}
+          try { await syncCloud({ log: (m) => step('3/5', String(m).trim()) }); } catch {}
+          return { id: account.id, provider: 'claude', ok: true, org: sw.org, via: 'cookie', ms: Date.now() - t0, name: account.name || null, cookies: saved, conversations: conv };
         }
         step('3/5', 'cookie expirou — renovando por e-mail na mesma aba');
       } else {
@@ -217,8 +222,11 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
     step('5/5', r.ok ? (ex.exhausted ? 'conta ESGOTOU (limite) — vai para a geladeira' : 'conta ativa (org ' + String(r.org).slice(0, 8) + '…)' + (r.name ? ' · nome ' + r.name : '') + (r.caveman ? ' · caveman ' + (r.caveman.ok ? 'on' : 'off') : '') + (ckSaved && ckSaved.ok ? ' · cookie salvo (' + ckSaved.count + ')' : '')) : 'nao ativou');
     if (ex.exhausted) warn('ESGOTOU ' + (account.email || account.id) + ' (' + (ex.reason || 'limite') + ') — trocando para a proxima conta');
     if (usingShared && r.ok) await tidyShared(ctx, page);
+    // salva as conversas da conta (inclusive antigas) e sincroniza o cloud
+    let conv = null;
+    if (r.ok) { try { conv = await syncConversations(page, r.org, account); } catch {} try { await syncCloud({ log: (m) => step('3/5', String(m).trim()) }); } catch {} }
     if (mayClose && (r.ok && !keepOpen || !keepOpenOnFail)) await ctx.close().catch(() => {});
-    return { id: account.id, provider: 'claude', ok: !!r.ok && !ex.exhausted, exhausted: !!ex.exhausted, exhaustedReason: ex.reason || null, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null, cookies: ckSaved, warmed: warmup };
+    return { id: account.id, provider: 'claude', ok: !!r.ok && !ex.exhausted, exhausted: !!ex.exhausted, exhaustedReason: ex.reason || null, org: r.org, ms: Date.now() - t0, linkId: r.linkId, name: r.name || accWithName.name, caveman: r.caveman || null, cookies: ckSaved, conversations: conv, warmed: warmup };
   } catch (e) {
     warn('falhou: ' + String(e.message || e).slice(0, 120));
     if (proxies.length && !usingShared && /recusado|403|bloquei|cloudflare|challenge|acesso negado|forbidden/i.test(String(e.message || e))) {
