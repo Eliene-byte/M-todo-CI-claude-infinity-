@@ -89,6 +89,11 @@ export async function submitEmailAndWait(page, email, onStep, { tries = 4 } = {}
     { timeout: 15000 }
   ).catch(() => {});
   await sleep(Math.max(800, fast(2200)) + Math.floor(Math.random() * 300));
+  // se a tela /login estiver no chooser (Google/Apple/OU Continuar com e-mail), clica pra abrir o campo de email
+  if (!(await page.locator('input[type=email], input[name=email], input[autocomplete=email]').count().catch(() => 0))) {
+    const chooser = page.locator('button').filter({ hasText: /Continuar com e-mail|Continue with email/i }).first();
+    if (await chooser.count().catch(() => 0)) { await chooser.click({ timeout: 8000 }).catch(() => {}); await sleep(900); }
+  }
   const inp = page.locator('input[type=email], input[name=email], input[autocomplete=email]').first();
   await inp.waitFor({ timeout: 30000 });
   await inp.click({ timeout: 10000 }).catch(() => {});
