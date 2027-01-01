@@ -121,7 +121,7 @@ export async function sendMagicLink(page, email, log) {
  * (preenchendo slot vazio primeiro). Captcha nao e mais exigido; se aparecer, e tratado sem travar.
  * Erro numa conta nao derruba o lote: registra, tenta de novo, respeita o teto de tentativas.
  */
-export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3, pace = true, launchPage = null, newWave = false, waveId = null } = {}) {
+export async function createAccounts(page, target, { addToPool = true, log = console.log, maxFactor = 3, pace = true, launchPage = null, newWave = false, waveId = null, tabs = 0 } = {}) {
   const want = Math.max(1, Math.min(7000, parseInt(target, 10) || 1));
   const pool = addToPool ? new Pool() : null;
   const out = [];
@@ -200,7 +200,7 @@ export async function createAccounts(page, target, { addToPool = true, log = con
   // ---- 5 ABAS EM PARALELO: cada aba cria 1 conta por vez (cada aba = uma pagina propria no navegador).
   //      Usa o contexto do navegador compartilhado (launchPage devolve {page, ctx}) e abre abas novas: max 5.
   //      O pace continua mandando no ritmo por IP (15/h sem gateway; liberado com gateway rotativo).
-  const tabsN = Math.max(1, Math.min(5, parseInt(opts.tabs, 10) || 0));
+  const tabsN = Math.max(0, Math.min(5, parseInt(tabs, 10) || 0));
   if (tabsN > 0 && launchPage) {
     const pending = Math.max(0, want - count());
     if (pending > 0) {
