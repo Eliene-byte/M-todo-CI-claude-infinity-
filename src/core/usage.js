@@ -144,3 +144,18 @@ export async function checkAccountExhausted(page, org, { watcher = null } = {}) 
   if (dom.hit) return { exhausted: true, reason: dom.via || 'dom', detail: dom };
   return { exhausted: false };
 }
+
+// padroes de BANIDO/CONT A SUSPENSA (diferente de limite de uso)
+export const BAN_PATTERNS = [
+  /conta (foi )?(suspensa|banida|desativada|desativado|bloqueada)/i,
+  /account (has been )?(suspended|banned|disabled|deactivated)/i,
+  /violat(ed|ion) of our (usage|terms)/i,
+  /your account (has been )?suspended/i,
+  /acesso (negado|bloqueado) permanentemente/i,
+  /appeal this decision/i,
+];
+export function matchBanText(text) {
+  const t = String(text || '');
+  for (const re of BAN_PATTERNS) { const m = t.match(re); if (m) return t.slice(Math.max(0, m.index - 50), m.index + 140).replace(/\s+/g, ' ').trim(); }
+  return null;
+}
