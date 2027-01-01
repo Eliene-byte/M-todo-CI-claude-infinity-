@@ -188,13 +188,15 @@ export async function runFarm({ root = process.cwd(), batch = null, windowSec = 
       let perCiclo = rotativo ? b : 1;
       // se sistema antiban desligado, volta ao comportamento antigo (leva cheia mesmo sem gateway)
       if (abStatus && abStatus.enabled === false) perCiclo = b;
-      st.mode = rotativo ? 'rotativo 10/30s (gateway + antiban)' : 'seguro (1 conta/ciclo no mesmo IP, pace 15/h)';
+      st.mode = rotativo ? 'rotativo 10/30s (gateway + antiban)' : 'MAIS SEGURO (1 aba, 1 conta/ciclo, 1 IP, pace 15/h)';
       st.antiban = !!(abStatus && abStatus.enabled);
       st.sessoes = rotativo && ab ? ab.planWave(perCiclo) : null;
       say('  modo: ' + st.mode + ' · criando ' + perCiclo + ' conta(s) neste ciclo' + (st.sessoes ? ' · sessoes ' + st.sessoes.join(',') : ''));
       try {
-        // 5 ABAS: cada aba cria 1 conta por vez (max 5 abas; a aba do chat fica intocada)
-        const tabs = Math.max(1, Math.min(5, parseInt(process.env.FARM_TABS || '5', 10) || 5));
+        // 5 ABAS: cada aba cria 1 conta por vez (max 5 abas; a aba do chat fica intocada).
+        // MODO MAIS SEGURO (sem gateway rotativo): 1 aba so' (sequencial) — 5 abas no mesmo IP e' sinal de robo.
+        const tabsWanted = Math.max(1, Math.min(5, parseInt(process.env.FARM_TABS || '5', 10) || 5));
+        const tabs = rotativo ? tabsWanted : 1;
         await createAccounts(null, perCiclo, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true, tabs });
       } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha ao criar: ' + st.lastError); }
       // fecha as abas extras da criacao (mantem a aba principal do chat)
