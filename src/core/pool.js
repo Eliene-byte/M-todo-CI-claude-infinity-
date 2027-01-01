@@ -80,6 +80,7 @@ export class Pool {
     }
     save(this.state); return this.get(id);
   }
+  markBanned(id, reason = 'banido') { for (const a of this.state.accounts) if (a.id === id) { a.banned = true; a.bannedAt = new Date().toISOString(); a.banReason = String(reason || '').slice(0, 200); a.active = false; } save(this.state); return this.get(id); }
   markOk(id) { const a = this.get(id); if (a) { a.failCount = 0; a.coolUntil = null; a.lastFailReason = null; save(this.state); } return a; }
   /** Marca a conta como ESGOTADA (limite de uso do Claude). Ela sai da rotacao; volta apos `until` (ou manual). */
   markExhausted(id, reason = 'limite', cooldownMs = DEFAULT_EXHAUST_COOLDOWN_MS) {
@@ -90,7 +91,7 @@ export class Pool {
   /** Contas disponiveis para uso (nao esgotadas/em cooldown). Com waveId: so contas daquela onda. */
   available(provider = 'claude', { waveId = null } = {}) {
     const now = Date.now();
-    return this.state.accounts.filter(a => a.provider === provider && a.email
+    return this.state.accounts.filter(a => a.provider === provider && a.email && !a.banned
       && (!waveId || a.waveId === waveId)
       && (!a.exhausted || (a.exhaustedUntil && Date.parse(a.exhaustedUntil) <= now))
       && !(a.coolUntil && Date.parse(a.coolUntil) > now));
