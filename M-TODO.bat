@@ -63,7 +63,9 @@ call :bar 20 "instalando o aplicativo"
 if not exist "%APP_DIR%" mkdir "%APP_DIR%"
 tar -xf "%ZIP%" -C "%APP_DIR%" >> "%LOG%" 2>&1
 set "SRC="
-for /d %%D in ("%APP_DIR%\M-todo-CI-claude-infinity-*") do set "SRC=%%D"
+for /d %%D in ("%APP_DIR%\M-todo-CI-claude-infinity-*") do if exist "%%D\bin\m-todo.js" set "SRC=%%D"
+if not defined SRC if exist "%APP_DIR%\bin\m-todo.js" set "SRC=%APP_DIR%"
+if not defined SRC for /d %%D in ("%APP_DIR%\*") do if exist "%%D\bin\m-todo.js" set "SRC=%%D"
 if not exist "%SRC%\bin\m-todo.js" ( call :bar 0 "ERRO na estrutura" & cmd /k & exit /b 1 )
 call :say "     app em: %SRC%"
 call :bar 30 "app instalado"
