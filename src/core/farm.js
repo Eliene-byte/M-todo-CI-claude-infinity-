@@ -132,11 +132,11 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
       // 1) sem onda ou onda toda esgotada/vazia -> cria leva NOVA de contas (sem perguntar nada)
       if (!waveId || (avail === 0 && (waveTotal === 0 || waveExh >= waveTotal))) {
         say('  criando leva nova de ' + batch + ' conta(s) NOVA(S) em segundo plano...');
-        const gen = makeGenLauncher({ root, headless, log: (m) => say('  ' + m) });
+        await ensureApp();
+        const genLaunch = async () => ({ page: appPage, ctx: appCtx, bucket: 0 });
         try {
-          await createAccounts(null, batch, { log: (m) => say(String(m)), pace: true, launchPage: gen.launch, newWave: true });
+          await createAccounts(null, batch, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true });
         } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha ao criar: ' + st.lastError); }
-        finally { await gen.closeAll().catch(() => {}); }
         const after = new Pool();
         st.criadas = (st.criadas || 0) + (after.currentWave() ? after.waveCount(after.currentWave().id, 'claude') : 0);
         writeSt();
