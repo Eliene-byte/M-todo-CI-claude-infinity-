@@ -1,0 +1,5 @@
+.m-todo/
+node_modules/
+profiles/
+*.log
+.env
