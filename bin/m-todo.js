@@ -18,6 +18,7 @@ import * as autotune from '../src/core/autotune.js';
 import * as rapid from '../src/core/rapid.js';
 import * as packlock from '../src/core/packlock.js';
 import * as farm from '../src/core/farm.js';
+import * as apibridge from '../src/core/apibridge.js';
 import { syncConversations, listConversations } from '../src/core/conversations.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +57,7 @@ function usage() {
   console.log('  auto [--parallel 1] [--gen N] [--rate H] [--headless] [--reuse]  cria N contas NOVAS (onda nova) e ativa so elas no navegador que troca de conta sem fechar abas [--exit p/ fechar ao terminar]');
   console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 15, max 20 sem proxy)');
   console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
+  console.log('  api [start|run|stop|status|log] [--port 8787]  API local (OpenAI /v1/chat/completions + Anthropic /v1/messages) usando as contas do pool');
   console.log('  farm [start|run|stop|status|log] [--batch N] [--visible]  FARM continuo em segundo plano: cria contas SEM PARAR e sem perguntar quantidade (padrao: headless, levas de 5)');
   console.log('  loop [--parallel 1] [--target N] [--once] [--headless]  roteador por ONDA: esgotou a conta -> proxima; onda esgotou -> cria onda nova com N contas novas');
   console.log('  task "pergunta" [--provider claude]    manda a tarefa no claude.ai; se o limite acabar no meio, troca de conta e CONTINUA (contingencia)');
@@ -237,6 +239,19 @@ async function main() {
         return { ok: !!w.ok, done: !!w.done, continued: !!contPrompt, text: w.text, snippet: String(w.text || '').slice(-400) };
       }, { log: (m) => console.log('  ' + String(m).trim()), prompt }).catch(e => ({ ok: false, error: String((e && e.message) || e) }));
       out({ ok: r.ok, account: r.account ? { id: r.account.id, email: r.account.email } : null, continuation: !!r.continuation, result: r.result || null, error: r.error || null });
+      break;
+    }
+    case 'api': {
+      const sub = argv[1] || 'start';
+      const port = parseInt(flag('port') || '8787', 10) || 8787;
+      if (sub === 'run') { await apibridge.runApiBridge({ root: process.cwd(), port, log: (m) => console.log(m) }); break; }
+      if (sub === 'stop') { out(apibridge.stopApiBridge()); break; }
+      if (sub === 'status') { out(apibridge.apiStatus()); break; }
+      if (sub === 'log') { try { console.log(fs.readFileSync(apibridge.apiPaths().log, 'utf8').split(/\r?\n/).filter(Boolean).slice(-(parseInt(flag('lines') || '30', 10) || 30)).join('\n')); } catch { console.log('sem log ainda'); } break; }
+      const r = apibridge.startApiBridgeBg({ root: process.cwd(), port });
+      out(r);
+      console.log('API no ar: ' + r.url + '  (OpenAI /v1/chat/completions · Anthropic /v1/messages · /v1/models · /health)');
+      console.log('  api_key: qualquer valor · model: claude-web · pare com: node bin\\m-todo.js api stop');
       break;
     }
     case 'farm': {
