@@ -20,18 +20,22 @@ export function detectHardware() {
   const arch = process.arch;
   let diskType = null, gpu = null, load = null;
   if (platform === 'win32') {
+    // sem PowerShell: usa wmic quando existir (Win10/11 antigo); se nao existir, campos ficam null (perfil sai por CPU/RAM)
+    const wmic = (args) => {
+      try { const out = execFileSync('wmic', args, { encoding: 'utf8', timeout: 6000, windowsHide: true }); return out; } catch { return ''; }
+    };
     try {
-      // tipo de disco do sistema (0=HDD, 3=SSD)
-      const out = execFileSync('powershell', ['-NoProfile', '-Command', "(Get-PhysicalDisk | Where-Object {$_.DeviceID -eq 0} | Select-Object -First 1).MediaType"], { encoding: 'utf8', timeout: 6000 }).trim();
-      if (/ssd/i.test(out)) diskType = 'ssd'; else if (/hdd/i.test(out)) diskType = 'hdd';
+      const out = wmic(['path', 'win32_DiskDrive', 'get', 'MediaType']);
+      if (/ssd/i.test(out)) diskType = 'ssd'; else if (/fixed|hdd/i.test(out)) diskType = 'hdd';
     } catch {}
     try {
-      const w = execFileSync('powershell', ['-NoProfile', '-Command', "(Get-CimInstance Win32_VideoController | Select-Object -First 1).Name"], { encoding: 'utf8', timeout: 6000 }).trim();
-      if (w) gpu = w.split(/\r?\n/)[0].trim();
+      const w = wmic(['path', 'win32_VideoController', 'get', 'name']);
+      const lines = w.split(/\r?\n/).map(s => s.trim()).filter(s => s && !/^Name$/i.test(s));
+      if (lines[0]) gpu = lines[0];
     } catch {}
     try {
-      const l = execFileSync('powershell', ['-NoProfile', '-Command', "(Get-CimInstance Win32_Processor | Select-Object -First 1).LoadPercentage"], { encoding: 'utf8', timeout: 6000 }).trim();
-      load = parseInt(l, 10); if (!Number.isFinite(load)) load = null;
+      const l = wmic(['cpu', 'get', 'LoadPercentage']);
+      const m = l.match(/\b(\d{1,3})\b/); load = m ? parseInt(m[1], 10) : null;
     } catch {}
   }
   return { platform, arch, cores, ramGB, model, diskType, gpu, load };
