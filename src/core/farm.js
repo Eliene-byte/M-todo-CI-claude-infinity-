@@ -54,19 +54,13 @@ export function stopFarm(root = process.cwd()) {
 /** Sobe o farm em segundo plano (processo destacado, sem janela de terminal). */
 export function startFarm({ root = process.cwd(), batch = 20, headless = true } = {}) {
   const cur = farmStatus(root);
-  if (cur.running) return { ok: true, already: true, ...cur };
+  if (cur.running) return { ok: true, already: true, ...cur };   // (o CLI para o antigo antes de chamar)
   const r = root && fs.existsSync(path.join(root, 'bin', 'm-todo.js')) ? root : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const script = path.join(r, 'bin', 'm-todo.js');
   const args = [script, 'farm', 'run', '--batch', String(Math.max(1, Math.min(100, parseInt(batch, 10) || 20)))];
   if (headless) args.push('--headless'); else args.push('--visible');
-  // janela de TERMINAL visivel com os logs em tempo real; a automacao (navegador) roda headless/escondida
-  let child;
-  if (process.platform === 'win32') {
-    const cmdline = '"' + process.execPath + '" ' + args.map(a => '"' + a + '"').join(' ');
-    child = spawn('cmd', ['/c', 'start', 'M-TODO FARM', 'cmd', '/k', cmdline], { cwd: r, detached: true, stdio: 'ignore', windowsHide: false });
-  } else {
-    child = spawn(process.execPath, args, { cwd: r, detached: true, stdio: 'ignore' });
-  }
+  // janela de TERMINAL visivel propria do node (detached cria console novo no Windows) — automacao conforme --visible/--headless
+  const child = spawn(process.execPath, args, { cwd: r, detached: true, stdio: 'ignore', windowsHide: false });
   child.unref();
   const p = farmPaths(r);
   try { fs.mkdirSync(p.dir, { recursive: true }); fs.writeFileSync(p.pid, String(child.pid)); fs.writeFileSync(p.status, JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString(), cycles: 0, criadas: 0, ativadas: 0 }, null, 2)); } catch {}
@@ -101,7 +95,15 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
   let app = null, appCtx = null, appPage = null;
   const ensureApp = async () => {
     if (appCtx && appPage && !appPage.isClosed()) return;
-    app = await launchPersistent(path.join(root, '.m-todo', 'profiles', 'app-auto'), { headless, log: () => {} });
+    const prof = path.join(root, '.m-todo', 'profiles', 'app-auto');
+    try {
+      app = await launchPersistent(prof, { headless, log: () => {} });
+    } catch (e) {
+      // perfil travado de execucao anterior: remove locks e tenta de novo
+      try { fs.rmSync(path.join(prof, 'parent.lock'), { force: true }); fs.rmSync(path.join(prof, 'lock'), { force: true }); } catch {}
+      await sleep(1500);
+      app = await launchPersistent(prof, { headless, log: () => {} });
+    }
     appCtx = app.context;
     appPage = appCtx.pages()[0] || await appCtx.newPage();
   };
