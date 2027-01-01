@@ -30,7 +30,7 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch { return 
 function killPid(pid) {
   if (!pid) return;
   try { process.kill(pid); } catch {}
-  try { spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', timeout: 8000 }); } catch {}
+  try { spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', timeout: 8000, windowsHide: true }); } catch {}
 }
 export function farmStatus(root = process.cwd()) {
   const p = farmPaths(root);
