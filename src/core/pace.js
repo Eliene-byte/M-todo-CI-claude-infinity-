@@ -1,4 +1,4 @@
-// src/core/pace.js — ritmo anti-ban por IP com suporte a turbo multi-proxy.
+﻿// src/core/pace.js — ritmo anti-ban por IP com suporte a turbo multi-proxy.
 // Regras:
 //  - Sem proxies: teto real de 15/h padrao (maximo absoluto 20/h) — um IP so.
 //  - Com proxies (.m-todo/proxies.txt): cada IP tem seu proprio teto (padrao 12/h, max 15/h)
@@ -92,10 +92,40 @@ export function perIpCap(cap, p = proxyCount()) {
   return Math.max(1, Math.min(PER_IP_HARD_MAX, Math.ceil(cap / p)));
 }
 
+// MODO SEGURO (anti-ban maximo): jitter maior, gap maior, cooldowns mais longos, teto por IP mais baixo.
+// Ativado por padrao (seguro = true); o modo turbo/rotativo usa --fast (ou MTODO_FAST=1) para desligar.
+export function gentleMode() {
+  const env = (process.env.MTODO_FAST || '').trim().toLowerCase();
+  if (env === '1' || env === 'true') return false;
+  try { const j = JSON.parse(fs.readFileSync(path.join(HOME(), 'fast.json'), 'utf8')); if (j && j.fast === true) return false; } catch {}
+  return true;
+}
+export function setGentle(on) {
+  fs.mkdirSync(HOME(), { recursive: true });
+  fs.writeFileSync(path.join(HOME(), 'fast.json'), JSON.stringify({ fast: !on, at: new Date().toISOString() }));
+  return { gentle: !!on };
+}
+
 function gapFor(bucketCap) {
-  if (isRotating()) return 250;   // rotativo: 0,8s entre acoes (o gateway troca o IP)
+  if (!gentleMode() && isRotating()) return 250;   // rotativo rapido: 0,25s entre acoes (o gateway troca o IP)
+  if (gentleMode()) {
+    // seguro: 9% do intervalo medio, piso de 12s por IP (ex.: 15/h => 21.6s entre contas)
+    return Math.max(12 * 1000, Math.round((HOUR / Math.max(1, bucketCap)) * 0.09));
+  }
   // espacamento base por IP: 4% do intervalo medio, piso de 6s (rapido). Jitter aplicado na hora de esperar.
   return Math.max(6 * 1000, Math.round((HOUR / Math.max(1, bucketCap)) * 0.04));
+}
+
+// jitter: seguro = gaussiano +-35% no gap e +-25% no restante; turbo = +-15%
+function jitterFor() {
+  if (!gentleMode()) return 1 + (Math.random() * 0.3 - 0.15);
+  const g = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5; // ~[-1,1] pico no centro
+  return 1 + g * 0.35;
+}
+function shortWindowCapFor(bic) {
+  // seguro: janela curta mais apertada (metade do cap a cada 10 min) → evita rajadas
+  if (gentleMode()) return Math.max(2, Math.floor(bic * 0.5));
+  return Math.max(2, Math.ceil(bic * 0.75));
 }
 
 export function paceConfig() {
@@ -110,7 +140,7 @@ export function paceConfig() {
     perIpCap: bic,
     perIpHardMax: PER_IP_HARD_MAX,
     minGapMs: gapFor(bic),
-    shortWindowCap: Math.max(2, Math.ceil(bic * 0.75)),
+    shortWindowCap: shortWindowCapFor(bic),
   };
 }
 
@@ -140,7 +170,7 @@ export function setRate(n, { requestedRaw = null } = {}) {
 function waitForBucket(st, cap, p, bucket, now, minGap) {
   const rotating = isRotating() && p > 0;
   const bic = rotating ? cap : perIpCap(cap, p);
-  const shortCap = Math.max(2, Math.ceil(bic * 0.75));
+  const shortCap = shortWindowCapFor(bic);
   // rotativo: o teto e' GLOBAL (o gateway troca o IP a cada conexao), entao conta todos os eventos
   const mine = st.events.filter(e => (rotating || p === 0 ? true : e.bucket === bucket)).filter(e => now - e.t < HOUR).sort((a, b) => a.t - b.t);
   const inShort = mine.filter(e => now - e.t < 10 * MINUTE);
@@ -157,9 +187,7 @@ function waitForBucket(st, cap, p, bucket, now, minGap) {
   const last = mine[mine.length - 1];
   if (last) {
     const base = Math.max(gapFor(bic), minGap || 0);
-    // jitter gaussiano aproximado (soma de 3 uniformes) ±20%, mais organico que um range fixo
-    const g = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5; // ~[-1,1] com pico no centro
-    const jitter = 1 + g * 0.20;
+    const jitter = jitterFor();
     const need = last.t + Math.round(base * jitter) - now;
     if (need > wait) { wait = need; why = 'espacamento minimo entre contas'; }
   }
@@ -187,7 +215,7 @@ export function paceStatus(now = Date.now()) {
     perIpCap: bic,
     usedLastHour: inHour.length,
     usedLast10Min: inHour.filter(e => now - e.t < 10 * MINUTE).length,
-    shortWindowCap: Math.max(2, Math.ceil(bic * 0.75)),
+    shortWindowCap: shortWindowCapFor(bic),
     remainingThisHour: Math.max(0, cap - inHour.length),
     nextSlotInMs: Math.round(nextMs),
     nextSlotInSec: Math.ceil(nextMs / 1000),

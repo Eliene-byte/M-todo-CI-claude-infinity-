@@ -127,8 +127,13 @@ export async function runFarm({ root = process.cwd(), batch = null, windowSec = 
   try { fs.rmSync(p.stop, { force: true }); } catch {}
   fs.writeFileSync(p.pid, String(process.pid));
   const rate = farmRate(root);
-  const b = Math.max(1, Math.min(1000, parseInt(batch ?? rate.batch, 10) || rate.batch));
-  const wSec = Math.max(10, Math.min(3600, parseInt(windowSec ?? rate.windowSec, 10) || rate.windowSec));
+  // MODO SEGURO (padrao): no maximo 10 contas a cada 30s (nunca mais que isso sem --fast); o pace continua mandando e
+  // sem proxy/gateway o ritmo real cai para o teto de 1 IP (15/h). Com gateway rotativo + --fast, o ritmo pedido vale.
+  const safeCap = 10, safeWindow = 30;
+  let b = Math.max(1, Math.min(1000, parseInt(batch ?? rate.batch, 10) || rate.batch));
+  let wSec = Math.max(10, Math.min(3600, parseInt(windowSec ?? rate.windowSec, 10) || rate.windowSec));
+  if (b > safeCap || wSec < safeWindow) { wSec = Math.max(safeWindow, wSec); b = Math.min(b, safeCap); }
+  const wEff = wSec;
   const say = (m) => { const line = '[' + new Date().toISOString().replace('T', ' ').slice(0, 19) + '] ' + m; log(line); try { fs.appendFileSync(p.log, line + '\n'); } catch {} };
   let stopping = false;
   const mkStop = (sig) => () => { stopping = true; say('sinal ' + sig + ' — encerrando no fim do ciclo (terminal continua aberto)'); };
@@ -169,14 +174,24 @@ export async function runFarm({ root = process.cwd(), batch = null, windowSec = 
       say('ciclo ' + n + ' · leva ' + b + ' contas em ' + wSec + 's · total no pool ' + all0.length + ' (' + (all0.length ? Math.round((ativas0 / all0.length) * 100) : 0) + '% ativas)');
       say('  ' + progress.line(all0.length, Math.max(1, all0.length), 'TOTAL no pool'));
 
-      // 1) cria a leva NOVA (newWave) de `b` contas — pace anti-ban respeitado dentro do createAccounts
+      // 1) cria a leva NOVA (newWave) de `b` contas — pace anti-ban (MODO SEGURO) respeitado dentro do createAccounts.
+      //    Sem proxy/gateway: teto de 1 IP (15/h) => cria de 1 em 1 pra nao estourar; com rotativo: leva cheia.
       await ensureApp();
       const genLaunch = async () => ({ page: appPage, ctx: appCtx, bucket: 0 });
+      const poolNow = new Pool();
+      const totalAntes = poolNow.byProvider('claude').filter(a => a.email).length;
+      // em modo seguro sem proxy: 1 conta por ciclo (o pace decide o espacamento real ~15/h)
+      let proxRot = false; try { const px = await import('./proxies.js'); proxRot = px.listProxies().length > 0 && px.isRotating(); } catch {}
+      let percCap = 0; try { const pcs = await import('./pace.js'); const ps = pcs.paceStatus(); percCap = ps.hourlyCap || 0; } catch {}
+      const rotativo = proxRot;
+      const perCiclo = rotativo ? b : 1;
+      st.mode = rotativo ? 'rotativo' : 'seguro (1 IP, pace 15/h)';
+      say('  modo: ' + st.mode + ' · criando ' + perCiclo + ' conta(s) neste ciclo');
       try {
-        await createAccounts(null, b, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true });
+        await createAccounts(null, perCiclo, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true });
       } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha ao criar: ' + st.lastError); }
       const after = new Pool();
-      st.criadas = (st.criadas || 0) + b;
+      st.criadas = (st.criadas || 0) + (after.byProvider('claude').filter(a => a.email).length - totalAntes);
       writeSt();
 
       // 2) ativa/rotaciona as contas da onda nova (na aba de trabalho)

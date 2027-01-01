@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { launchPersistent, status as adStatus } from '../src/core/antidetect.js';
 import { saveConfig as saveCaptchaConfig, clearConfig as clearCaptchaConfig, status as captchaStatus } from '../src/core/solver.js';
 import { ensureCamoucat, status as camoucatFetchStatus } from '../src/core/camoucat-fetch.js';
-import { setRate, paceStatus, paceConfig, maxRatePerMinute } from '../src/core/pace.js';
+import { setRate, paceStatus, paceConfig, maxRatePerMinute, gentleMode as paceGentle, setGentle } from '../src/core/pace.js';
 import { listCookies, loadCookies, saveCookies, hasCookies } from '../src/core/cookies.js';
 import { runDaemon, daemonStatus, installAutostart, uninstallAutostart, stopDaemon, tailLog as daemonTailLog } from '../src/core/daemon.js';
 import fs from 'node:fs';
@@ -107,7 +107,18 @@ async function main() {
   switch (cmd) {
     case 'rate': {
       const arg = argv[1] && !argv[1].startsWith('--') ? argv[1] : flag('rate');
-      if (arg) out(setRate(arg)); else out({ ...paceStatus(), config: paceConfig() });
+      if (arg) out(setRate(arg)); else out({ ...paceStatus(), config: paceConfig(), gentle: paceGentle ? paceGentle() : null });
+      break;
+    }
+    case 'gentle': {
+      // modo SEGURO anti-ban (padrao): liga/desliga o turbo (--fast)
+      const sub = argv[1] || 'status';
+      if (sub === 'on' || sub === 'off') out({ ok: true, ...setGentle(sub === 'on'), config: paceConfig() });
+      else out({ gentle: paceGentle && paceGentle(), config: paceConfig(), dica: 'gentle on (padrao) = anti-ban maximo; off = turbo/rotativo' });
+      break;
+    }
+    case 'fast': {
+      out({ ok: true, ...setGentle(false), config: paceConfig() });
       break;
     }
     case 'max': {
