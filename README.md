@@ -56,6 +56,21 @@ node bin/m-todo.js vault save --pass S     # cofre cifrado inclui os cookies
 - O alvo do pool agora vai ate **7000 contas** (wizard, `--gen N`, `auto`, `daemon --target N`).
 - `daemon start --target 7000` mantem a criacao/ativacao em segundo plano respeitando o teto anti-ban (`rate`, padrao 15/h, max 20/h).
 
+## API local (claude.ai web como API) — `m-todo api`
+
+Transforma as contas do pool em uma API local compativel com OpenAI e Anthropic, sem chave oficial:
+
+```bash
+node bin/m-todo.js api start            # sobe em segundo plano em http://127.0.0.1:8787
+node bin/m-todo.js api status | log | stop
+```
+
+- `POST /v1/chat/completions` (OpenAI) e `POST /v1/messages` (Anthropic) · `GET /v1/models` · `GET /health` · `GET /ask?q=...`
+- `base_url = http://127.0.0.1:8787` (ou `/v1` no SDK OpenAI) · `api_key = qualquer valor` · `model = claude-web`
+- Usa as contas com cookie do pool num Camoucat headless (perfil `app-api`); **rotaciona sozinho**: limite/429 ->
+  marca a conta como esgotada (geladeira) e tenta a proxima; cookie invalido -> marca `bad` e pula.
+- Le os cookies de `.m-todo/cookies` (rode `gen`/`login`/`farm` antes). CORS liberado. Latencia ~15-25s (navegador real).
+
 ## Conversas salvas + Discord + barra de progresso
 
 - **Conversas das contas (inclusive antigas)**: `src/core/conversations.js` le a lista de conversas da conta
