@@ -3,7 +3,7 @@ import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'
 export const id = 'codex';
 function codexHome(profile) { return profile || process.env.CODEX_HOME || path.join(os.homedir(), '.codex'); }
 function authPath(profile) { return path.join(codexHome(profile), 'auth.json'); }
-function runCodex(args, input) { try { return { ok: true, out: execFileSync('codex', args, { encoding: 'utf8', timeout: 20000, input }).trim() }; } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 200) }; } }
+function runCodex(args, input) { try { return { ok: true, out: execFileSync('codex', args, { encoding: 'utf8', timeout: 20000, input, windowsHide: true }).trim() }; } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 200) }; } }
 export async function valid(account) { if (account.apiKey) return true; try { const j = JSON.parse(fs.readFileSync(authPath(account.profile), 'utf8')); return !!(j.access_token || j.id_token); } catch { return false; } }
 export async function status(account) { const r = runCodex(['login', 'status']); return r.ok ? { ok: true, status: r.out } : { ok: false, error: r.error }; }
 export async function loginWithApiKey(apiKey) { return runCodex(['login', '--with-api-key'], apiKey); }
