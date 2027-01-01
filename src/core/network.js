@@ -40,7 +40,7 @@ function cli() {
 }
 
 function run(args, opts = {}) {
-  try { return { ok: true, out: execFileSync(cli(), args, { encoding: 'utf8', timeout: 15000, ...opts }).trim() }; }
+  try { return { ok: true, out: execFileSync(cli(), args, { encoding: 'utf8', timeout: 15000, windowsHide: true, ...opts }).trim() }; }
   catch (e) { return { ok: false, error: String(e.message || e).slice(0, 180) }; }
 }
 
@@ -49,7 +49,7 @@ export function installMsi(msiPath) {
   if (process.platform !== 'win32') return { ok: false, error: 'so no Windows' };
   if (!fs.existsSync(msiPath)) return { ok: false, error: 'msi ausente: ' + msiPath };
   try {
-    execFileSync('msiexec', ['/i', msiPath, '/qn', '/norestart'], { timeout: 180000, stdio: 'ignore' });
+    execFileSync('msiexec', ['/i', msiPath, '/qn', '/norestart'], { timeout: 180000, stdio: 'ignore', windowsHide: true });
     return { ok: true, installed: detect().installed };
   } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 200) }; }
 }
