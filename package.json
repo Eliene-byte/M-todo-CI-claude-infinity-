@@ -12,6 +12,8 @@
     "wizard": "node bin/m-todo-wizard.js",
     "rotate": "node bin/m-todo.js rotate",
     "status": "node bin/m-todo.js status",
+    "doctor": "node bin/m-todo.js doctor",
+    "test": "node -e \"import('node:fs').then(async fs=>{const s=await import('./src/core/state.js');s.load();console.log('test ok');})\"",
     "antidetect": "npx camoucat fetch"
   },
   "engines": {

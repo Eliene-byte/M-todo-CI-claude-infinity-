@@ -2,8 +2,10 @@
 // Procura padroes de ban (uso suspenso/banido/desativado) + 403/429 + status de acesso a /api/organizations.
 import fs from 'node:fs';
 import path from 'node:path';
-const APP = 'file:///C:/Users/adm/Documents/Projeto%20Padr%C3%A3o/repo/';
-process.chdir('C:/Users/adm/Documents/Projeto Padrão/repo');
+import { pathToFileURL } from 'node:url';
+const ROOT = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+const APP = pathToFileURL(ROOT + path.sep).href;
+process.chdir(ROOT);
 const { launchPersistent } = await import(APP + 'src/core/antidetect.js');
 const { createAccounts, makeGenLauncher } = await import(APP + 'src/core/generator.js');
 const { matchBanText } = await import(APP + 'src/core/usage.js');
