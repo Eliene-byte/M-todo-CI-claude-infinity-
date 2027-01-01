@@ -185,18 +185,21 @@ export async function runFarm({ root = process.cwd(), batch = null, windowSec = 
       let ab = null; try { ab = await import('./antiban.js'); } catch {}
       const abStatus = ab ? ab.status() : { enabled: true, prontoPara10por30s: false };
       const rotativo = !!(abStatus && abStatus.prontoPara10por30s);
-      let perCiclo = rotativo ? b : 1;
+      // MODO SEGURO RAPIDO: sem gateway -> ate 3 contas por ciclo (1 aba, pace continua mandando ~15/h no total).
+      // Com gateway rotativo + antiban -> leva cheia (b, ate 10) com 5 abas.
+      let perCiclo = rotativo ? b : Math.min(3, b);
       // se sistema antiban desligado, volta ao comportamento antigo (leva cheia mesmo sem gateway)
       if (abStatus && abStatus.enabled === false) perCiclo = b;
-      st.mode = rotativo ? 'rotativo 10/30s (gateway + antiban)' : 'MAIS SEGURO (1 aba, 1 conta/ciclo, 1 IP, pace 15/h)';
+      st.mode = rotativo ? 'rotativo 10/30s (gateway + antiban)' : 'SEGURO RAPIDO (1 aba, ate 3 contas/ciclo de 30s, pace ~15/h no IP)';
       st.antiban = !!(abStatus && abStatus.enabled);
       st.sessoes = rotativo && ab ? ab.planWave(perCiclo) : null;
       say('  modo: ' + st.mode + ' · criando ' + perCiclo + ' conta(s) neste ciclo' + (st.sessoes ? ' · sessoes ' + st.sessoes.join(',') : ''));
       try {
         // 5 ABAS: cada aba cria 1 conta por vez (max 5 abas; a aba do chat fica intocada).
-        // MODO MAIS SEGURO (sem gateway rotativo): 1 aba so' (sequencial) — 5 abas no mesmo IP e' sinal de robo.
-        const tabsWanted = Math.max(1, Math.min(5, parseInt(process.env.FARM_TABS || '5', 10) || 5));
-        const tabs = rotativo ? tabsWanted : 1;
+        // MODO MAIS SEGURO (sem gateway rotativo): 1 aba so' (sequencial) — 5 abas no mesmo IP e' sinal de robo
+      // (mas o ciclo pode criar ate 3 contas, respeitando o pace ~15/h por IP).
+      const tabsWanted = Math.max(1, Math.min(5, parseInt(process.env.FARM_TABS || '5', 10) || 5));
+      const tabs = rotativo ? tabsWanted : 1;
         await createAccounts(null, perCiclo, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true, tabs });
       } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha ao criar: ' + st.lastError); }
       // fecha as abas extras da criacao (mantem a aba principal do chat)

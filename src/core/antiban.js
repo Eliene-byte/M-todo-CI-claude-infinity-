@@ -20,6 +20,8 @@ import * as pace from './pace.js';
 const FILE = () => path.join(process.cwd(), '.m-todo', 'antiban.json');
 
 export const TURBO = { batch: 10, windowSec: 30, perHourMax: 1200, minGapMs: 21600, jitterPct: 35, shortWindowPct: 50 };
+// MODO SEGURO RAPIDO (sem gateway): ate 3 contas por ciclo de 30s, mas o pace por IP limita o total (~15/h).
+export const SAFE_FAST = { batch: 3, windowSec: 30, perHourMax: 15, tabs: 1 };
 
 export function config() {
   let c = { enabled: true, turbo: true, maxPerHour: TURBO.perHourMax, batch: TURBO.batch, windowSec: TURBO.windowSec };
@@ -46,7 +48,7 @@ export function status() {
     gateway: { configurado: px.length > 0, rotativo: rot, oks: gatewayOk, proxies: px.length },
     pace: { hourlyCap: p.hourlyCap, perIpCap: p.perIpCap, mode: p.mode, minGapMs: p.config ? p.config.minGapMs : pace.paceConfig().minGapMs },
     camadas: ['gateway rotativo ({session})', 'sequencia embaralhada sem repetir sessao', 'gap 21.6s/IP + jitter ±35%', 'janela curta metade do cap', 'dominios inboxzu + extras', 'aquecimento de conta nova', 'cookie-first + regenera cookie', 'ban-strikes (banned fora da rotacao)', 'proxy/sessao queimado em geladeira 3h/12h', 'cooldown 429 + backoff'],
-    meta: { contasPor30s: TURBO.batch, contasPorHora: TURBO.perHourMax, porSessaoPorHora: Math.ceil(TURBO.perHourMax / 256) },
+    meta: { contasPor30s: TURBO.batch, contasPorHora: TURBO.perHourMax, porSessaoPorHora: Math.ceil(TURBO.perHourMax / 256), seguroRapido: SAFE_FAST },
     prontoPara10por30s: ready,
     aviso: ready ? 'gateway rotativo ativo: leva de 10 contas a cada 30s liberada (cada conta em sessao/IP diferente)' : 'sem gateway rotativo: MODO SEGURO — 1 conta por ciclo no mesmo IP (15/h). Rode: m-todo proxies add ...{session}... ; m-todo proxies rotate on ; m-todo antiban on',
   };
