@@ -10,26 +10,32 @@ import * as progress from './progress.js';
 import { fast } from './rapid.js';
 import { isLite as liteIsLite } from './lite.js';
 const requireLite = () => ({ mode: () => (liteIsLite() ? 'lite' : 'normal') });
-import { listProxies, coolingBuckets, freeBuckets } from './proxies.js';
+import { listProxies, coolingBuckets, freeBuckets, isRotating, proxyForBucket } from './proxies.js';
 import { launchPersistent } from './antidetect.js';
 import { pickDomain, extraDomains } from './domains.js';
 
 // criar um contexto headless por bucket/IP (proxy) para a geracao — reaproveita o mesmo browser por IP
 export function makeGenLauncher({ root = process.cwd(), headless = true, log = () => {} } = {}) {
   const proxies = listProxies();
-  // modo lite (notebook fraco): UM browser/contexto so (mesmo com proxies) — economiza centenas de MB
+  const rotating = isRotating();
+  // modo lite (notebook fraco): UM browser/contexto so (mesmo com proxies) - economiza centenas de MB
   let lite = false; try { lite = (requireLite().mode() === 'lite'); } catch {}
+  // modo ROTATIVO: poucos contextos (1 no lite, ate 4 no normal), cada um com sua sessao {session} no gateway
+  // (bucket aleatorio do pace 0..255 e' mapeado para o pool de sessoes; nao abre 256 browsers)
+  const sessionPool = rotating ? (lite ? 1 : Math.min(4, Math.max(1, proxies.length))) : 0;
   const single = lite || proxies.length === 0;
   const ctxs = new Map();
   const launch = async (bucket) => {
-    const b = Number.isInteger(bucket) && bucket >= 0 && bucket < proxies.length ? bucket : 0;
-    const key = single ? 0 : b;
+    const rawB = Number.isInteger(bucket) && bucket >= 0 ? bucket : 0;
+    const b = proxies.length ? rawB % proxies.length : 0;
+    const key = rotating ? (rawB % sessionPool) : (single ? 0 : b);
     if (ctxs.has(key)) return ctxs.get(key);
-    const dir = path.join(root, '.m-todo', 'profiles', single ? 'gen' : 'gen-p' + key);
-    const launched = await launchPersistent(dir, { headless, proxy: single ? (proxies[0] || null) : proxies[key], log });
+    const dir = path.join(root, '.m-todo', 'profiles', (single && !rotating) ? 'gen' : 'gen-p' + key);
+    const proxy = proxies.length ? (rotating ? proxyForBucket(key) : (single ? proxies[0] : proxies[key])) : null;
+    const launched = await launchPersistent(dir, { headless, proxy, log });
     const ctx = launched.context;
     const page = ctx.pages()[0] || await ctx.newPage();
-    const item = { ctx, page, bucket: b };
+    const item = { ctx, page, bucket: key };
     ctxs.set(key, item);
     return item;
   };
