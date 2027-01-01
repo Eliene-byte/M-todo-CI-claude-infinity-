@@ -108,6 +108,9 @@ export async function sendMagicLink(page, email, log) {
   await gotoClaude(page, '/login', log);
   // mesmo fluxo paciente do login: cookies -> espera hCaptcha -> digita -> clica -> confere "Confira seu e-mail"
   const r = await submitEmailAndWait(page, email, (m) => log && log(m));
+  // "Claude nao esta disponivel para novos usuarios no momento" e' bloqueio de SAIDA (IP/regiao), nao bug do fluxo:
+  // sinaliza para o farm/antiban trocar de proxy/gateway/sessao e criar de novo (nao conta como falha da conta).
+  if (r && r.unavailable) throw Object.assign(new Error('INDISPONIVEL: Claude nao esta disponivel para novos usuarios no momento (bloqueio de saida — use gateway rotativo: proxies add ...{session}... ; proxies rotate on)'), { unavailable: true, retryable: true });
   if (!r || !r.ok) throw new Error('verificacao do navegador falhou (hCaptcha): ' + ((r && r.reason) || 'sem confirmacao'));
   return true;
 }
@@ -156,6 +159,11 @@ export async function createAccounts(page, target, { addToPool = true, log = con
         await sendMagicLink(pg, email, (m) => log && log(m));
       } catch (e) {
         lastErr = e;
+        // BLOQUEIO DE SAIDA: "Claude nao esta disponivel para novos usuarios" -> nao insiste no mesmo IP; aborta a leva
+        if (e && e.unavailable) {
+          log('  ! INDISPONIVEL: Claude nao esta disponivel para novos usuarios nesta saida (IP/regiao) — pare e use gateway rotativo (m-todo proxies add ...{session}... ; m-todo proxies rotate on)');
+          throw e;
+        }
         // dominio recusado (queimado): tenta de novo com outro dominio extra se existir
         if (emailRejected(e)) {
           const ex = extraDomains().filter(d => !email.endsWith('@' + d));

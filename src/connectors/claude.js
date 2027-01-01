@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { newestMessage } from '../core/inbox.js';
 import { installCaveman } from '../core/caveman.js';
 import { fast } from '../core/rapid.js';
+import { isUnavailable, nextProxy, withAvailabilityRetry, US_LOCALE } from '../core/availability.js';
 
 const ORGS = '/api/organizations';
 export const id = 'claude';
@@ -115,9 +116,11 @@ export async function submitEmailAndWait(page, email, onStep, { tries = 4 } = {}
       if (/Confira seu e-mail|We sent|Enviamos/i.test(body) || document.querySelector('[data-step="sent"][data-active], [data-step="code"][data-active]')) return 'sent';
       if (/N.o foi poss.vel verificar seu navegador|Couldn.t verify your browser|verify your browser/i.test(body)) return 'verify';
       if (/n.o parece estar correto|doesn.t look right|invalid email/i.test(body)) return 'bad-email';
+      if (/n.o est. dispon.vel para novos usu.rios|not (currently )?available (for|to) new (users|signups?)|unavailable for new users|disponibilidade em breve/i.test(body)) return 'unavailable';
       return false;
     }, { timeout: 20000 }).then(h => h.jsonValue()).catch(() => 'timeout');
     if (r === 'sent') return { ok: true, tries: a };
+    if (r === 'unavailable') return { ok: false, unavailable: true, reason: 'Claude indisponivel para novos usuarios' };
     if (r === 'bad-email') {
       const snip = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 180)).catch(() => '');
       throw new Error('e-mail recusado pelo Claude: ' + snip);
@@ -720,7 +723,14 @@ export async function login(page, account, opts = {}) {
   // guarda o id do e-mail mais antigo ANTES de pedir o link (pra nao usar codigo/link expirado de tentativa anterior)
   let prevMailId = 0;
   try { const old = await newestMessage(email, opts.inboxUrl); if (old && old.id) prevMailId = Number(old.id) || 0; } catch {}
-  const sub = await submitEmailAndWait(page, email, onStep);
+  let sub = await submitEmailAndWait(page, email, onStep);
+  if (sub && sub.unavailable) {
+    // "Claude nao esta disponivel para novos usuarios": troca de saida (gateway/proxy) e tenta de novo
+    const px = nextProxy(0);
+    onStep('aviso: Claude nao esta disponivel para novos usuarios' + (px ? ' — trocando saida (' + px.server + ')' : ' — sem proxy configurado; tentando com outro perfil/navegador'));
+    if (opts.onUnavailable) { try { await opts.onUnavailable({ proxy: px }); } catch {} }
+    sub = await submitEmailAndWait(page, email, onStep);   // segunda tentativa (o chamador pode ter recriado o contexto com proxy novo)
+  }
   if (!sub.ok) {
     const snippet = await page.evaluate(() => (document.body?.innerText || '').slice(0, 240)).catch(() => '');
     throw new Error('tela "Confira seu e-mail" nao apareceu (' + (sub.reason || 'timeout') + '): ' + String(snippet).replace(/\s+/g, ' ').trim().slice(0, 140));
