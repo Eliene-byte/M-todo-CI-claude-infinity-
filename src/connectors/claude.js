@@ -363,6 +363,27 @@ export async function acceptAll(page, email, { timeoutMs = 150000, onStep = () =
   let lastAct = '';
   const displayName = String(name || '').trim() || (String(email || '').split('@')[0] || 'user');
   while (Date.now() < deadline) {
+    // TERMOS ("Vamos criar sua conta"): o checkbox e' <cds-checkbox> com <input> dentro de <label>;
+    // clique sintetico via evaluate nao marca — usa clique REAL do Playwright (ou Space) e confere checked.
+    try {
+      const terms = await page.evaluate(() => ({ on: /Vamos criar sua conta|Algumas coisas para voc[êe] revisar|Let.s create your account/i.test(document.body?.innerText || ''), boxes: [...document.querySelectorAll('input[type=checkbox]')].filter(x => x.getBoundingClientRect().width > 0).map(x => x.checked), btn: !![...document.querySelectorAll('button')].find(b => /^criar conta$|^create account$/i.test((b.textContent || '').trim())) })).catch(() => ({ on: false }));
+      if (terms.on && terms.btn) {
+        for (let i = 0; i < terms.boxes.length; i++) {
+          if (terms.boxes[i]) continue;
+          const loc = page.locator('input[type=checkbox]').nth(i);
+          await loc.click({ timeout: 5000, force: true }).catch(async () => { await loc.focus().catch(() => {}); await page.keyboard.press('Space').catch(() => {}); });
+          await sleepFn(fast(350));
+          if (!(await loc.isChecked().catch(() => false))) { await loc.focus().catch(() => {}); await page.keyboard.press('Space').catch(() => {}); await sleepFn(fast(250)); }
+        }
+        const btn = page.locator('button').filter({ hasText: /^Criar conta$|^Create account$/ }).first();
+        if (await btn.count().catch(() => 0)) {
+          await btn.click({ timeout: 8000 }).catch(() => {});
+          onStep && onStep('onboarding: termos aceitos + Criar conta');
+          await sleepFn(fast(1500));
+          continue;
+        }
+      }
+    } catch {}
     const st = await page.evaluate(({ emailArg, nameArg }) => {
       const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
       const enabled = (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
