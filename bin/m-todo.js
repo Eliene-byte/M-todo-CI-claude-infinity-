@@ -257,13 +257,19 @@ async function main() {
     case 'farm': {
       const sub = argv[1] || 'start';
       const batch = Math.max(1, Math.min(100, parseInt(flag('batch') || '20', 10) || 20));
-      const headless = !has('visible') && !has('window');
+      // padrao: janela VISIVEL (criacao) + terminal visivel; --headless esconde o navegador
+      const headless = has('headless');
       if (sub === 'run') { await farm.runFarm({ root: process.cwd(), batch, headless, log: (m) => console.log(m) }); break; }
       if (sub === 'stop') { out(farm.stopFarm()); break; }
       if (sub === 'status') { out(farm.farmStatus()); break; }
       if (sub === 'log') { console.log(farm.tailFarmLog(parseInt(flag('lines') || '40', 10) || 40).join('\n')); break; }
-      out(farm.startFarm({ root: process.cwd(), batch, headless }));
-      console.log('farm rodando em segundo plano (sem quantidade) — log: .m-todo/farm.log · pare com: node bin\\m-todo.js farm stop');
+      // start: se ja existir farm antigo rodando, para ele e sobe um novo (com o codigo atual e janela visivel)
+      const cur = farm.farmStatus();
+      if (cur.running) { farm.stopFarm(); await new Promise(r => setTimeout(r, 1500)); }
+      const r = farm.startFarm({ root: process.cwd(), batch, headless });
+      out(r);
+      console.log('farm iniciado — janela "M-TODO FARM" aberta com os logs em tempo real (fechar so com Ctrl+C ou farm stop)');
+      console.log('  pare com: node bin\\m-todo.js farm stop · status: node bin\\m-todo.js farm status');
       break;
     }
     case 'loop': {
