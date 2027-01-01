@@ -91,9 +91,8 @@ export async function restoreCookies(context, id) {
 export async function switchAccount(page, context, id, { log = () => {}, org: expectedOrg = null, attempts = 3 } = {}) {
   try {
     // 1) Limpa SO os cookies do claude.ai (nao mexe em outros dominios; evita "pagina aberta anteriormente")
-    const all = await context.cookies().catch(() => []);
-    const claudeCookies = (all || []).filter(c => /claude\.ai$/i.test(String(c.domain || '').replace(/^\./, '')));
-    if (claudeCookies.length) await context.clearCookies({ domain: 'claude.ai' }).catch(() => context.clearCookies().catch(() => {}));
+    // limpa TODOS os cookies do contexto de automacao (o filtro por dominio nao limpava .claude.ai e a sessao antiga ficava)
+    await context.clearCookies().catch(() => {});
     // 2) Injeta o cookie da conta alvo
     const n = await restoreCookies(context, id);
     if (!n) { log('  troca: conta ' + id + ' sem cookie salvo'); return { ok: false, reason: 'sem cookie' }; }
