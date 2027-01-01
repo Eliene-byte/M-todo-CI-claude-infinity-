@@ -533,7 +533,7 @@ export async function completeLogin(page, email, mail, opts = {}) {
   let finalPage = null;
   let lastReason = '';
 
-  for (let round = 0; round < 2 && !finalPage; round++) {
+  for (let round = 0; round < 3 && !finalPage; round++) {
     // A) codigo do e-mail SO quando NAO ha link (o link e' o caminho que funciona; codigo e' fallback)
     if (current.code && !current.link) {
       const entered = await enterCode(page, current.code, onStep);
@@ -610,7 +610,7 @@ export async function completeLogin(page, email, mail, opts = {}) {
     }
 
     // D) sem sucesso: pede reenvio na tela de login e busca um e-mail mais novo
-    if (!finalPage && round === 0) {
+    if (!finalPage) {
       const newer = await resendAndWait(page, email, current.id, inboxUrl, onStep, sleepFn);
       if (newer) { current = newer; onStep('novo e-mail recebido (id ' + newer.id + ')'); continue; }
       if (!lastReason) lastReason = 'sem resposta do Claude';
