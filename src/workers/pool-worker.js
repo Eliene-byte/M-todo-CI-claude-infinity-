@@ -9,8 +9,8 @@ import { launchPersistent } from '../core/antidetect.js';
 import { resolve as resolveCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 import { paceWait } from '../core/pace.js';
-import { listProxies, proxyForBucket, proxyIndexOf, recordProxyBan, recordProxyOk, coolingBuckets, isRotating } from '../core/proxies.js';
-import { checkAccountExhausted, attachUsageWatcher } from '../core/usage.js';
+import { listProxies, proxyForBucket, proxyIndexOf, recordProxyBan, recordProxyOk, coolingBuckets } from '../core/proxies.js';
+import { checkAccountExhausted, attachUsageWatcher, matchBanText } from '../core/usage.js';
 import { restoreCookies, saveCookiesFromContext, hasCookies, switchAccount } from '../core/cookies.js';
 import { syncConversations } from '../core/conversations.js';
 
@@ -216,6 +216,16 @@ export async function runAccount(account, { headless = false, ask = true, keepOp
         if (ban) warn('proxy ip#' + bucket + ' marcado como queimado (' + ban.banned + 'x) — geladeira por ' + ban.coolHours + 'h');
       }
     }
+    // BANIDO/SUSPENSO? (diferente de limite): marca banned e nao usa mais
+    if (r.ok) {
+      const bodyTxt = await page.evaluate(() => (document.body?.innerText || '').slice(0, 4000)).catch(() => '');
+      const banHit = matchBanText(bodyTxt);
+      if (banHit) {
+        warn('CONTA BANIDA/SUSPENSA: ' + (account.email || account.id) + ' — ' + banHit.slice(0, 100));
+        if (mayClose) await ctx.close().catch(() => {});
+        return { id: account.id, provider: 'claude', ok: false, banned: true, error: 'conta banida: ' + banHit.slice(0, 120), org: r.org };
+      }
+    }
     // confere se a conta esgotou o uso (limite do Claude) antes de considerar ativa
     let ex = { exhausted: false };
     if (r.ok) ex = await checkAccountExhausted(page, r.org, { watcher: usageWatcher }).catch(() => ({ exhausted: false }));
@@ -276,17 +286,13 @@ export async function runPool(provider, parallel = 1, opts = {}) {
   const shared = provider === 'claude' && opts.sharedBrowser !== false;
   let sharedCtx = opts.sharedCtx || null, sharedPage = opts.sharedPage || null;
   if (shared && !sharedCtx) {
-    // usa o primeiro proxy fora da geladeira; no modo ROTATIVO escolhe uma sessao aleatoria do gateway ({session})
+    // usa o primeiro proxy fora da geladeira (se todos estiverem, usa o primeiro mesmo)
     let appProxy = null;
     if (opts.proxy !== undefined) appProxy = opts.proxy;
     else {
       const px = listProxies();
-      if (px.length && isRotating()) {
-        appProxy = proxyForBucket(Math.floor(Math.random() * 256));
-      } else {
-        const blocked = new Set([...coolingBuckets()]);
-        appProxy = px.find((_, i) => !blocked.has(i)) || px[0] || null;
-      }
+      const blocked = new Set([...coolingBuckets()]);
+      appProxy = px.find((_, i) => !blocked.has(i)) || px[0] || null;
     }
     const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app-auto'), { headless: opts.headless === true, log: (m) => step('2/5', m), proxy: appProxy });
     sharedCtx = launched.context;
@@ -314,6 +320,9 @@ export async function runPool(provider, parallel = 1, opts = {}) {
         pool.markActive(acc.id, r.org || null);
         // se o runAccount detectou esgotamento mesmo entrando, marca esgotada
         if (r.exhausted) pool.markExhausted(acc.id, r.exhaustedReason || 'limite');
+      } else if (r && r.banned) {
+        pool.markBanned(acc.id, r.error || 'banido');
+        warn('conta ' + (acc.email || acc.id) + ' BANIDA — removida da rotacao');
       } else if (r && r.exhausted) {
         pool.markExhausted(acc.id, r.exhaustedReason || 'limite');
         warn('conta ' + (acc.email || acc.id) + ' marcada como ESGOTADA — rotacao vai pular ela');
