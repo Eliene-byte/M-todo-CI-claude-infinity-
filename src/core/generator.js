@@ -146,7 +146,7 @@ export async function createAccounts(page, target, { addToPool = true, log = con
   // helper de 1 conta (dispara -> captura link/codigo -> grava no pool)
   async function genOne(slot, tag, isBurst = false) {
     let pg = (slot && slot.page) ? slot.page : page;
-    if (!slot.page && launchPage) {
+    if (!(slot && slot.page) && launchPage) {
       // modo lite: UM browser so (gen). O launcher (makeGenLauncher) ja devolve o mesmo contexto
       // para todos os buckets, entao nao abre browser por IP.
       pg = (await launchPage(slot.bucket)).page;
@@ -204,33 +204,40 @@ export async function createAccounts(page, target, { addToPool = true, log = con
   if (tabsN > 0 && launchPage) {
     const pending = Math.max(0, want - count());
     if (pending > 0) {
-      log('  [abas] ' + tabsN + ' aba(s) em paralelo: 1 conta por aba (' + pending + ' faltam)');
+      const pageCount = Math.min(tabsN, pending);
+      log('  [abas] ' + pageCount + ' aba(s) em paralelo: 1 conta por aba (' + pending + ' faltam)');
       const first = await launchPage(0).catch(() => null);
       const ctx = first && first.ctx;
       const pages = [];
       if (ctx) {
-        for (let i = 0; i < tabsN; i++) {
+        for (let i = 0; i < pageCount; i++) {
           try { const pg = i === 0 && first.page ? first.page : await ctx.newPage(); pages.push(pg); } catch {}
         }
       }
       if (pages.length) {
         let idx = 0;
-        const worker = async () => {
-          while (count() < want) {
+        let inFlight = 0;
+        let aborted = false;
+        const worker = async (pageIdx) => {
+          while (!aborted) {
+            // reserva a vaga ANTES de disparar: nao passa do alvo mesmo com abas em paralelo
+            if (count() + inFlight >= want) break;
             const my = idx++;
             if (my >= maxAttempts) break;
-            const tag = '[' + (count() + 1) + '/' + want + ']';
+            const n = Math.min(want, count() + inFlight + 1);
+            const tag = '[' + n + '/' + want + ']';
+            inFlight++;
             try {
               let slot = { bucket: my % 5 };
               if (pace) slot = await paceWait('gen', { log: (m) => log && log(m), bucket: slot.bucket });
-              await genOne({ bucket: slot.bucket, page: pages[my % pages.length] }, tag, false);
+              await genOne({ bucket: slot.bucket, page: pages[pageIdx % pages.length] }, tag, false);
             } catch (e) {
-              if (e && e.unavailable) { log('  ! INDISPONIVEL (bloqueio de saida) - parando a leva'); return; }
-              log('  ! aba ' + (my % pages.length) + ' falhou: ' + String((e && e.message) || e).slice(0, 120));
-            }
+              if (e && e.unavailable) { log('  ! INDISPONIVEL (bloqueio de saida) - parando a leva'); aborted = true; }
+              else log('  ! aba ' + (pageIdx % pages.length) + ' falhou: ' + String((e && e.message) || e).slice(0, 120));
+            } finally { inFlight--; }
           }
         };
-        await Promise.all(Array.from({ length: pages.length }, () => worker()));
+        await Promise.all(Array.from({ length: pages.length }, (_, i) => worker(i)));
         return out;
       }
       log('  [abas] nao consegui abrir abas novas (ctx indisponivel) - seguindo em 1 aba');

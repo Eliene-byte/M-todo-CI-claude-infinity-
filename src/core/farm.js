@@ -174,9 +174,18 @@ export async function runFarm({ root = process.cwd(), batch = null, windowSec = 
       say('ciclo ' + n + ' · leva ' + b + ' contas em ' + wSec + 's · total no pool ' + all0.length + ' (' + (all0.length ? Math.round((ativas0 / all0.length) * 100) : 0) + '% ativas)');
       say('  ' + progress.line(all0.length, Math.max(1, all0.length), 'TOTAL no pool'));
 
-      // 1) cria a leva NOVA (newWave) de `b` contas — pace anti-ban (MODO SEGURO) respeitado dentro do createAccounts.
+      // 1) cria a leva NOVA (newWave) de `b` contas - pace anti-ban (MODO SEGURO) respeitado dentro do createAccounts.
       //    Sem proxy/gateway: teto de 1 IP (15/h) => cria de 1 em 1 pra nao estourar; com rotativo: leva cheia.
-      await ensureApp();
+      try {
+        await ensureApp();
+      } catch (e) {
+        st.lastError = String((e && e.message) || e).slice(0, 160);
+        say('  ! falha ao abrir o navegador de automacao: ' + st.lastError + ' — tentando de novo no proximo ciclo');
+        app = null; appCtx = null; appPage = null; chatPage = null;
+        writeSt();
+        await sleep(8000);
+        continue;
+      }
       const genLaunch = async () => ({ page: appPage, ctx: appCtx, bucket: 0 });
       const poolNow = new Pool();
       const totalAntes = poolNow.byProvider('claude').filter(a => a.email).length;
@@ -201,7 +210,23 @@ export async function runFarm({ root = process.cwd(), batch = null, windowSec = 
       const tabsWanted = Math.max(1, Math.min(5, parseInt(process.env.FARM_TABS || '5', 10) || 5));
       const tabs = rotativo ? tabsWanted : 1;
         await createAccounts(null, perCiclo, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true, tabs });
-      } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha ao criar: ' + st.lastError); }
+      } catch (e) {
+        st.lastError = String((e && e.message) || e).slice(0, 160);
+        say('  ! falha ao criar: ' + st.lastError);
+        // BLOQUEIO DE SAIDA ("Claude nao disponivel para novos usuarios"): nao martela o mesmo IP a cada ciclo.
+        // Pausa um cooldown (padrao 10 min) antes de tentar de novo; com gateway rotativo cada conta sai por outro IP.
+        if (e && (e.unavailable || /INDISPONIVEL/i.test(st.lastError))) {
+          const coolSec = Math.max(30, parseInt(process.env.FARM_UNAVAILABLE_COOLDOWN_SEC || '600', 10) || 600);
+          say('  bloqueio de saida (novos usuarios) — pausando ' + Math.round(coolSec / 60) + ' min antes de tentar de novo; use gateway rotativo: m-todo proxies add "http://user-session-{session}:pass@gateway:porta" ; m-todo proxies rotate on');
+          const until = Date.now() + coolSec * 1000;
+          while (!stopping && Date.now() < until) {
+            if (fs.existsSync(p.stop)) { stopping = true; break; }
+            await sleep(Math.min(5000, Math.max(0, until - Date.now())));
+          }
+          writeSt();
+          continue;
+        }
+      }
       // fecha as abas extras da criacao (mantem a aba principal do chat)
       try { for (const pg of appCtx.pages().slice(1)) { if (pg !== appPage && !pg.isClosed()) await pg.close().catch(() => {}); } } catch {}
       const after = new Pool();

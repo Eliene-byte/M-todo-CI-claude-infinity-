@@ -297,9 +297,11 @@ async function main() {
       if (cur.running) { farm.stopFarm(); await new Promise(r => setTimeout(r, 1500)); }
       const r = await farm.startFarm({ root: process.cwd(), batch, windowSec, headless, detach: has('detach') });
       if (r && r.already) { out(r); break; }
-      if (has('detach')) { out(r); console.log('farm iniciado em janela propria (node) · logs: ' + r.log); }
-      break;
-      console.log('  pare com: node bin\\m-todo.js farm stop · status: node bin\\m-todo.js farm status');
+      if (has('detach')) {
+        out(r);
+        console.log('farm iniciado em janela propria (node) · logs: ' + r.log);
+        console.log('  pare com: node bin\\m-todo.js farm stop · status: node bin\\m-todo.js farm status');
+      }
       break;
     }
     case 'loop': {
@@ -493,7 +495,7 @@ async function main() {
     case 'resilience': { out({ circuitOpen: circuitOpen(), policy }); break; }
     case 'gen': {
       const rawN = argv[1] && !argv[1].startsWith('--') ? argv[1] : (flag('count') || 1);
-      const n = Math.max(1, Math.min(7000, parseInt(rawN, 10) || 7000));
+      const n = Math.max(1, Math.min(7000, parseInt(rawN, 10) || 1));
       // UM navegador visivel: reaproveita o do app se existir; a janela NAO fecha ao terminar (a nao ser --exit)
       let cur = getSharedBrowser();
       if (!cur || !cur.context || cur.context.pages().length === 0) {
@@ -503,8 +505,11 @@ async function main() {
       const gctx = cur.context;
       const gpage = gctx.pages()[0] || await gctx.newPage();
       try {
-        // 5 abas: cada aba cria 1 conta por vez (padrao abre 5 abas no mesmo navegador; --tabs N ajusta)
-        const tabs = Math.max(1, Math.min(5, parseInt(flag('tabs') || '5', 10) || 5));
+        // 5 abas: cada aba cria 1 conta por vez. So abre 5 abas com gateway rotativo configurado;
+        // sem gateway fica 1 aba (modo seguro anti-ban). --tabs N ajusta manualmente.
+        const rotGateway = isRotating() && listProxies().length > 0;
+        const tabsDefault = rotGateway ? 5 : 1;
+        const tabs = Math.max(1, Math.min(5, parseInt(flag('tabs') || String(tabsDefault), 10) || tabsDefault));
         // onda nova: cria exatamente N contas NOVAS; contas antigas do pool nao entram na conta
         const res = await createAccounts(null, n, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: async () => ({ page: gpage, ctx: gctx, bucket: 0 }), newWave: true, tabs });
         // fecha as abas extras abertas pela automacao (mantem a aba principal do chat)
@@ -516,6 +521,9 @@ async function main() {
       if (!has('exit')) {
         console.log('janela aberta: feche a janela ou Ctrl+C para sair (use --exit p/ fechar sozinha)');
         await new Promise((res) => { try { gctx.once('close', res); } catch { res(); } setTimeout(res, 24 * 3600 * 1000).unref?.(); });
+      } else {
+        try { await gctx.close(); } catch {}
+        setSharedBrowser(null);
       }
       break;
     }
@@ -586,6 +594,9 @@ async function main() {
       if (!has('exit')) {
         console.log('navegador das contas aberto: a troca de conta acontece nele sem fechar abas (feche a janela ou Ctrl+C para sair)');
         await waitForSharedClose();
+      } else {
+        try { await appCtx.close(); } catch {}
+        setSharedBrowser(null);
       }
       break;
     }

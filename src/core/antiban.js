@@ -46,7 +46,7 @@ export function status() {
   return {
     enabled: c.enabled, turbo: c.turbo,
     gateway: { configurado: px.length > 0, rotativo: rot, oks: gatewayOk, proxies: px.length },
-    pace: { hourlyCap: p.hourlyCap, perIpCap: p.perIpCap, mode: p.mode, minGapMs: p.config ? p.config.minGapMs : pace.paceConfig().minGapMs },
+    pace: { hourlyCap: p.hourlyCap, perIpCap: p.perIpCap, mode: p.mode, minGapMs: pace.paceConfig().minGapMs },
     camadas: ['gateway rotativo ({session})', 'sequencia embaralhada sem repetir sessao', 'gap 21.6s/IP + jitter ±35%', 'janela curta metade do cap', 'dominios inboxzu + extras', 'aquecimento de conta nova', 'cookie-first + regenera cookie', 'ban-strikes (banned fora da rotacao)', 'proxy/sessao queimado em geladeira 3h/12h', 'cooldown 429 + backoff'],
     meta: { contasPor30s: TURBO.batch, contasPorHora: TURBO.perHourMax, porSessaoPorHora: Math.ceil(TURBO.perHourMax / 256), seguroRapido: SAFE_FAST },
     prontoPara10por30s: ready,
