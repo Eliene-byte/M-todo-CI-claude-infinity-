@@ -19,6 +19,7 @@ import * as rapid from '../src/core/rapid.js';
 import * as packlock from '../src/core/packlock.js';
 import * as farm from '../src/core/farm.js';
 import * as apibridge from '../src/core/apibridge.js';
+import * as antiban from '../src/core/antiban.js';
 import { syncConversations, listConversations } from '../src/core/conversations.js';
 import * as net from '../src/core/network.js';
 import { fileURLToPath } from 'node:url';
@@ -108,6 +109,13 @@ async function main() {
     case 'rate': {
       const arg = argv[1] && !argv[1].startsWith('--') ? argv[1] : flag('rate');
       if (arg) out(setRate(arg)); else out({ ...paceStatus(), config: paceConfig(), gentle: paceGentle ? paceGentle() : null });
+      break;
+    }
+    case 'antiban': {
+      const sub = argv[1] || 'status';
+      if (sub === 'on' || sub === 'off') { out({ ok: true, ...antiban.setAntiban({ enabled: sub === 'on' }), status: antiban.status() }); break; }
+      if (sub === 'test') { out(antiban.dryRun()); break; }
+      out(antiban.status());
       break;
     }
     case 'gentle': {

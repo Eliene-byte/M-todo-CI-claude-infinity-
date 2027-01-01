@@ -180,13 +180,18 @@ export async function runFarm({ root = process.cwd(), batch = null, windowSec = 
       const genLaunch = async () => ({ page: appPage, ctx: appCtx, bucket: 0 });
       const poolNow = new Pool();
       const totalAntes = poolNow.byProvider('claude').filter(a => a.email).length;
-      // em modo seguro sem proxy: 1 conta por ciclo (o pace decide o espacamento real ~15/h)
-      let proxRot = false; try { const px = await import('./proxies.js'); proxRot = px.listProxies().length > 0 && px.isRotating(); } catch {}
-      let percCap = 0; try { const pcs = await import('./pace.js'); const ps = pcs.paceStatus(); percCap = ps.hourlyCap || 0; } catch {}
-      const rotativo = proxRot;
-      const perCiclo = rotativo ? b : 1;
-      st.mode = rotativo ? 'rotativo' : 'seguro (1 IP, pace 15/h)';
-      say('  modo: ' + st.mode + ' · criando ' + perCiclo + ' conta(s) neste ciclo');
+      // MODO SEGURO/CAMADAS (antiban.js): sem gateway rotativo -> 1 conta/ciclo (nunca 10 no mesmo IP);
+      // com gateway rotativo -> leva completa (10) com sessao diferente por conta (planWave)
+      let ab = null; try { ab = await import('./antiban.js'); } catch {}
+      const abStatus = ab ? ab.status() : { enabled: true, prontoPara10por30s: false };
+      const rotativo = !!(abStatus && abStatus.prontoPara10por30s);
+      let perCiclo = rotativo ? b : 1;
+      // se sistema antiban desligado, volta ao comportamento antigo (leva cheia mesmo sem gateway)
+      if (abStatus && abStatus.enabled === false) perCiclo = b;
+      st.mode = rotativo ? 'rotativo 10/30s (gateway + antiban)' : 'seguro (1 conta/ciclo no mesmo IP, pace 15/h)';
+      st.antiban = !!(abStatus && abStatus.enabled);
+      st.sessoes = rotativo && ab ? ab.planWave(perCiclo) : null;
+      say('  modo: ' + st.mode + ' · criando ' + perCiclo + ' conta(s) neste ciclo' + (st.sessoes ? ' · sessoes ' + st.sessoes.join(',') : ''));
       try {
         await createAccounts(null, perCiclo, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true });
       } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha ao criar: ' + st.lastError); }
