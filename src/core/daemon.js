@@ -83,7 +83,7 @@ export function autostartInfo(root = process.cwd()) {
   if (process.platform === 'win32') {
     const vbs = vbsPath();
     if (fs.existsSync(vbs)) return { installed: true, kind: 'startup-vbs', path: vbs };
-    const q = spawnSync('schtasks', ['/Query', '/TN', TASK_NAME], { stdio: 'ignore' });
+    const q = spawnSync('schtasks', ['/Query', '/TN', TASK_NAME], { stdio: 'ignore', windowsHide: true });
     if (q.status === 0) return { installed: true, kind: 'task-scheduler', path: TASK_NAME };
     return { installed: false };
   }
@@ -127,7 +127,7 @@ export function installAutostart({ root = process.cwd(), target, intervalMin = 4
     // 2) Tarefa Agendada (opcional, --task)
     if (task) {
       const tr = `"${nodeExe}" "${script}" ${args.join(' ')}`;
-      const c = spawnSync('schtasks', ['/Create', '/TN', TASK_NAME, '/TR', tr, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F'], { encoding: 'utf8' });
+      const c = spawnSync('schtasks', ['/Create', '/TN', TASK_NAME, '/TR', tr, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F'], { encoding: 'utf8', windowsHide: true });
       if (c.status === 0) installed.push({ kind: 'task-scheduler', path: TASK_NAME });
       else installed.push({ kind: 'task-scheduler', error: String(c.stderr || c.stdout || '').trim().slice(0, 120) });
     }
@@ -153,7 +153,7 @@ export function installAutostart({ root = process.cwd(), target, intervalMin = 4
       fs.writeFileSync(f, plist, 'utf8');
       installed.push({ kind: 'launchd', path: f });
     }
-    if (startNow) spawn(nodeExe, [script, ...args], { cwd: r, detached: true, stdio: 'ignore' }).unref();
+    if (startNow) spawn(nodeExe, [script, ...args], { cwd: r, detached: true, stdio: 'ignore', windowsHide: true }).unref();
   } else {
     if (wantBoot) {
       fs.mkdirSync(startupDir(), { recursive: true });
@@ -162,7 +162,7 @@ export function installAutostart({ root = process.cwd(), target, intervalMin = 4
       fs.writeFileSync(f, `[Desktop Entry]\nType=Application\nName=M-todo Daemon\nExec=${lex}\nPath=${r}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`, 'utf8');
       installed.push({ kind: 'xdg-autostart', path: f });
     }
-    if (startNow) spawn(nodeExe, [script, ...args], { cwd: r, detached: true, stdio: 'ignore' }).unref();
+    if (startNow) spawn(nodeExe, [script, ...args], { cwd: r, detached: true, stdio: 'ignore', windowsHide: true }).unref();
   }
   return { ok: true, installed, root: r, args, autostart: wantBoot, started: !!startNow };
 }
@@ -171,8 +171,8 @@ export function uninstallAutostart() {
   const removed = [];
   if (process.platform === 'win32') {
     for (const f of [vbsPath()]) { if (fs.existsSync(f)) { fs.rmSync(f, { force: true }); removed.push(f); } }
-    const q = spawnSync('schtasks', ['/Query', '/TN', TASK_NAME], { stdio: 'ignore' });
-    if (q.status === 0) { spawnSync('schtasks', ['/Delete', '/TN', TASK_NAME, '/F'], { stdio: 'ignore' }); removed.push(TASK_NAME); }
+    const q = spawnSync('schtasks', ['/Query', '/TN', TASK_NAME], { stdio: 'ignore', windowsHide: true });
+    if (q.status === 0) { spawnSync('schtasks', ['/Delete', '/TN', TASK_NAME, '/F'], { stdio: 'ignore', windowsHide: true }); removed.push(TASK_NAME); }
   } else if (process.platform === 'darwin') {
     const f = path.join(startupDir(), 'com.mtodo.daemon.plist');
     if (fs.existsSync(f)) { fs.rmSync(f, { force: true }); removed.push(f); }
