@@ -50,9 +50,9 @@ export function status() {
 /** Copia texto para a area de transferencia (Windows clip / xclip / pbcopy). */
 export function copyToClipboard(text) {
   try {
-    if (process.platform === 'win32') { execFileSync('clip', { input: text, timeout: 5000 }); return true; }
-    if (process.platform === 'darwin') { execFileSync('pbcopy', { input: text, timeout: 5000 }); return true; }
-    execFileSync('xclip', ['-selection', 'clipboard'], { input: text, timeout: 5000 });
+    if (process.platform === 'win32') { execFileSync('clip', { input: text, timeout: 5000, windowsHide: true }); return true; }
+    if (process.platform === 'darwin') { execFileSync('pbcopy', { input: text, timeout: 5000, windowsHide: true }); return true; }
+    execFileSync('xclip', ['-selection', 'clipboard'], { input: text, timeout: 5000, windowsHide: true });
     return true;
   } catch { return false; }
 }
