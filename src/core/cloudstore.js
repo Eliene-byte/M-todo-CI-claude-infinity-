@@ -54,7 +54,7 @@ export function copyToClipboard(text) {
     if (process.platform === 'darwin') { execFileSync('pbcopy', { input: text, timeout: 5000 }); return true; }
     execFileSync('xclip', ['-selection', 'clipboard'], { input: text, timeout: 5000 });
     return true;
-  } catch { try { execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -Value '${String(text).replace(/'/g, "''")}'`], { timeout: 6000 }); return true; } catch { return false; } }
+  } catch { return false; }
 }
 
 /** Gera o link OAuth de convite do bot e copia para a area de transferencia (imprime no terminal). */
