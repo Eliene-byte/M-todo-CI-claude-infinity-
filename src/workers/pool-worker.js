@@ -9,7 +9,7 @@ import { launchPersistent } from '../core/antidetect.js';
 import { resolve as resolveCaptcha } from '../core/captcha.js';
 import { newestMessage } from '../core/inbox.js';
 import { paceWait } from '../core/pace.js';
-import { listProxies, proxyForBucket, proxyIndexOf, recordProxyBan, recordProxyOk, coolingBuckets } from '../core/proxies.js';
+import { listProxies, proxyForBucket, proxyIndexOf, recordProxyBan, recordProxyOk, coolingBuckets, isRotating } from '../core/proxies.js';
 import { checkAccountExhausted, attachUsageWatcher } from '../core/usage.js';
 import { restoreCookies, saveCookiesFromContext, hasCookies, switchAccount } from '../core/cookies.js';
 import { syncConversations } from '../core/conversations.js';
@@ -276,13 +276,17 @@ export async function runPool(provider, parallel = 1, opts = {}) {
   const shared = provider === 'claude' && opts.sharedBrowser !== false;
   let sharedCtx = opts.sharedCtx || null, sharedPage = opts.sharedPage || null;
   if (shared && !sharedCtx) {
-    // usa o primeiro proxy fora da geladeira (se todos estiverem, usa o primeiro mesmo)
+    // usa o primeiro proxy fora da geladeira; no modo ROTATIVO escolhe uma sessao aleatoria do gateway ({session})
     let appProxy = null;
     if (opts.proxy !== undefined) appProxy = opts.proxy;
     else {
       const px = listProxies();
-      const blocked = new Set([...coolingBuckets()]);
-      appProxy = px.find((_, i) => !blocked.has(i)) || px[0] || null;
+      if (px.length && isRotating()) {
+        appProxy = proxyForBucket(Math.floor(Math.random() * 256));
+      } else {
+        const blocked = new Set([...coolingBuckets()]);
+        appProxy = px.find((_, i) => !blocked.has(i)) || px[0] || null;
+      }
     }
     const launched = await launchPersistent(path.join(process.cwd(), '.m-todo', 'profiles', 'app-auto'), { headless: opts.headless === true, log: (m) => step('2/5', m), proxy: appProxy });
     sharedCtx = launched.context;
