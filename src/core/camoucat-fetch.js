@@ -242,10 +242,10 @@ function extractZip(zipFile, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
   // tar.exe (bsdtar) le zip e e muito mais rapido que Expand-Archive/AdmZip
   if (process.platform === 'win32') {
-    const r = spawnSync('tar.exe', ['-xf', zipFile, '-C', destDir], { stdio: 'ignore' });
+    const r = spawnSync('tar.exe', ['-xf', zipFile, '-C', destDir], { stdio: 'ignore', windowsHide: true });
     if (r.status === 0) return;
   }
-  const r2 = spawnSync('unzip', ['-q', '-o', zipFile, '-d', destDir], { stdio: 'ignore' });
+  const r2 = spawnSync('unzip', ['-q', '-o', zipFile, '-d', destDir], { stdio: 'ignore', windowsHide: true });
   if (r2.status === 0) return;
   throw new Error('falha ao extrair ' + zipFile);
 }
@@ -381,7 +381,7 @@ async function installGeoip({ log, conns }) {
 
 function classicFetch(log) {
   log('  camoucat: usando o fetch oficial (fallback)…');
-  const r = spawnSync(process.platform === 'win32' ? 'cmd.exe' : 'sh', process.platform === 'win32' ? ['/c', 'npx camoucat fetch'] : ['-c', 'npx camoucat fetch'], { stdio: 'inherit' });
+  const r = spawnSync(process.platform === 'win32' ? 'cmd.exe' : 'sh', process.platform === 'win32' ? ['/c', 'npx camoucat fetch'] : ['-c', 'npx camoucat fetch'], { stdio: 'inherit', windowsHide: true });
   if (r.status !== 0) throw new Error('npx camoucat fetch falhou (codigo ' + r.status + ')');
 }
 
