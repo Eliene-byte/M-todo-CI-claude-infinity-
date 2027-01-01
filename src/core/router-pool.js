@@ -2,7 +2,7 @@
 // ONDAS: cada rodada de criacao gera um waveId; o alvo conta SO as contas daquela onda (contas antigas nao contam).
 // O roteador opera somente na onda atual: quando ela toda esgota, cria uma onda nova com exatamente o tamanho do alvo.
 import { Pool } from './pool.js';
-import { runPool } from '../workers/pool-worker.js';
+import { runPool, getSharedBrowser } from '../workers/pool-worker.js';
 import { createAccounts, makeGenLauncher } from './generator.js';
 import * as progress from './progress.js';
 
@@ -65,13 +65,22 @@ export async function routerStep({ provider = 'claude', parallel = 1, target = n
       log('  ⟳ rodada: contas da onda em geladeira/falha transitoria — aguardando ' + Math.ceil(out.waitMs / 1000) + 's para esfriar, sem gerar mais');
     } else {
       log('  ⟳ rodada: ' + (waveId ? 'onda ' + waveId + ' esgotou' : 'sem onda ativa') + ' — criando ' + tgt + ' conta(s) NOVA(S) (contas antigas nao contam)');
-      const gen = makeGenLauncher({ headless, log: (m) => log('  ' + m) });
+      // reusa o navegador app-auto se ja estiver aberto (max 2 janelas: chat + criacao)
+      const sb = getSharedBrowser();
+      let gen = null, launchPage = null, sharedCtx = sb && sb.context;
+      if (sharedCtx && sharedCtx.pages && sharedCtx.pages().length) {
+        const pg = sharedCtx.pages()[0];
+        launchPage = async () => ({ page: pg, ctx: sharedCtx, bucket: 0 });
+      } else {
+        gen = makeGenLauncher({ headless, log: (m) => log('  ' + m) });
+        launchPage = gen.launch;
+      }
       try {
-        await createAccounts(null, tgt, { log: (m) => log(String(m)), launchPage: gen.launch, newWave: true, ...genOpts });
+        await createAccounts(null, tgt, { log: (m) => log(String(m)), launchPage, newWave: true, ...genOpts });
       } catch (e) {
         log('  ! falha ao criar contas: ' + String((e && e.message) || e).slice(0, 140));
       } finally {
-        await gen.closeAll().catch(() => {});
+        if (gen) await gen.closeAll().catch(() => {});
       }
       const afterGen = new Pool();
       const nw = afterGen.currentWave();
