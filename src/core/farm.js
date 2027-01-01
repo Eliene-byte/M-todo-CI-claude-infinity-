@@ -30,7 +30,7 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch { return 
 function killPid(pid) {
   if (!pid) return;
   try { process.kill(pid); } catch {}
-  try { spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', timeout: 8000, windowsHide: true }); } catch {}
+  try { spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', timeout: 8000 }); } catch {}
 }
 export function farmStatus(root = process.cwd()) {
   const p = farmPaths(root);
@@ -96,7 +96,7 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
   say('FARM iniciado (pid ' + process.pid + ') · sem quantidade/alvo · leva=' + batch + ' · ' + (headless ? 'segundo plano (headless)' : 'janela visivel') + ' · teto anti-ban do pace continua');
 
   // um unico navegador de automacao (headless) reaproveitado em todas as levas
-  let app = null, appCtx = null, appPage = null;
+  let app = null, appCtx = null, appPage = null, chatPage = null;
   const ensureApp = async () => {
     if (appCtx && appPage && !appPage.isClosed()) return;
     const prof = path.join(root, '.m-todo', 'profiles', 'app-auto');
@@ -110,7 +110,9 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
       app = await launchPersistent(prof, { headless, log: () => {} });
     }
     appCtx = app.context;
-    appPage = appCtx.pages()[0] || await appCtx.newPage();
+    // aba do CHAT (primeira) fica intocada; automacao roda numa aba propria
+    chatPage = appCtx.pages()[0] || await appCtx.newPage();
+    appPage = await appCtx.newPage();
   };
 
   let n = 0;
