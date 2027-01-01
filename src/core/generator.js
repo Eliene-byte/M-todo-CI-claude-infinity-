@@ -1,4 +1,4 @@
-// src/core/generator.js — gerador de contas dinâmico (nao depende de lista fixa)
+﻿// src/core/generator.js — gerador de contas dinâmico (nao depende de lista fixa)
 // Gera email no inboxzu, dispara o magic link pelo browser, captura o link
 // e devolve { email, magicLink }. O chamador roda com Playwright (captcha nao e mais exigido).
 import path from 'node:path';
@@ -145,8 +145,8 @@ export async function createAccounts(page, target, { addToPool = true, log = con
 
   // helper de 1 conta (dispara -> captura link/codigo -> grava no pool)
   async function genOne(slot, tag, isBurst = false) {
-    let pg = page;
-    if (launchPage) {
+    let pg = (slot && slot.page) ? slot.page : page;
+    if (!slot.page && launchPage) {
       // modo lite: UM browser so (gen). O launcher (makeGenLauncher) ja devolve o mesmo contexto
       // para todos os buckets, entao nao abre browser por IP.
       pg = (await launchPage(slot.bucket)).page;
@@ -197,22 +197,43 @@ export async function createAccounts(page, target, { addToPool = true, log = con
     return item;
   }
 
-  // ---- RAJADA INICIAL (so com proxies): dispara 1 vaga por IP livre em paralelo (ex.: 6 proxies = 6 contas
-  //      aprovadas em ~15-20s). Cada IP continua <= 15/h; o pace distribui o resto no ritmo normal.
-  //      Em modo lite (notebook fraco) a rajada fica sequencial: 1 browser so, menos CPU.
-  const burst = [];
-  const liteNow = (() => { try { return liteIsLite(); } catch { return false; } })();
-  if (pace && launchPage && !liteNow) {
-    const free = freeBuckets().slice(0, Math.max(0, want - count()));
-    if (free.length) {
-      log('  ⚡ rajada inicial: ' + free.length + ' IP(s) livre(s) disparando em paralelo');
-      await Promise.all(free.map(async (b) => {
-        let slot = { bucket: b };
-        try { slot = await paceWait('gen', { log: (m) => log && log(m), bucket: b }); } catch { return; }
-        try { burst.push(await genOne(slot, null, true)); } catch (e) { log('  ! rajada ip#' + b + ' falhou: ' + String((e && e.message) || e).slice(0, 100)); }
-      }));
-      const okBurst = burst.filter(Boolean);
-      log('  ⚡ rajada: ' + okBurst.length + '/' + free.length + ' conta(s) gerada(s) de uma vez');
+  // ---- 5 ABAS EM PARALELO: cada aba cria 1 conta por vez (cada aba = uma pagina propria no navegador).
+  //      Usa o contexto do navegador compartilhado (launchPage devolve {page, ctx}) e abre abas novas: max 5.
+  //      O pace continua mandando no ritmo por IP (15/h sem gateway; liberado com gateway rotativo).
+  const tabsN = Math.max(1, Math.min(5, parseInt(opts.tabs, 10) || 0));
+  if (tabsN > 0 && launchPage) {
+    const pending = Math.max(0, want - count());
+    if (pending > 0) {
+      log('  [abas] ' + tabsN + ' aba(s) em paralelo: 1 conta por aba (' + pending + ' faltam)');
+      const first = await launchPage(0).catch(() => null);
+      const ctx = first && first.ctx;
+      const pages = [];
+      if (ctx) {
+        for (let i = 0; i < tabsN; i++) {
+          try { const pg = i === 0 && first.page ? first.page : await ctx.newPage(); pages.push(pg); } catch {}
+        }
+      }
+      if (pages.length) {
+        let idx = 0;
+        const worker = async () => {
+          while (count() < want) {
+            const my = idx++;
+            if (my >= maxAttempts) break;
+            const tag = '[' + (count() + 1) + '/' + want + ']';
+            try {
+              let slot = { bucket: my % 5 };
+              if (pace) slot = await paceWait('gen', { log: (m) => log && log(m), bucket: slot.bucket });
+              await genOne({ bucket: slot.bucket, page: pages[my % pages.length] }, tag, false);
+            } catch (e) {
+              if (e && e.unavailable) { log('  ! INDISPONIVEL (bloqueio de saida) - parando a leva'); return; }
+              log('  ! aba ' + (my % pages.length) + ' falhou: ' + String((e && e.message) || e).slice(0, 120));
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: pages.length }, () => worker()));
+        return out;
+      }
+      log('  [abas] nao consegui abrir abas novas (ctx indisponivel) - seguindo em 1 aba');
     }
   }
 

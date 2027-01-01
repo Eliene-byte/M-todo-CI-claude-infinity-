@@ -193,8 +193,12 @@ export async function runFarm({ root = process.cwd(), batch = null, windowSec = 
       st.sessoes = rotativo && ab ? ab.planWave(perCiclo) : null;
       say('  modo: ' + st.mode + ' · criando ' + perCiclo + ' conta(s) neste ciclo' + (st.sessoes ? ' · sessoes ' + st.sessoes.join(',') : ''));
       try {
-        await createAccounts(null, perCiclo, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true });
+        // 5 ABAS: cada aba cria 1 conta por vez (max 5 abas; a aba do chat fica intocada)
+        const tabs = Math.max(1, Math.min(5, parseInt(process.env.FARM_TABS || '5', 10) || 5));
+        await createAccounts(null, perCiclo, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true, tabs });
       } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha ao criar: ' + st.lastError); }
+      // fecha as abas extras da criacao (mantem a aba principal do chat)
+      try { for (const pg of appCtx.pages().slice(1)) { if (pg !== appPage && !pg.isClosed()) await pg.close().catch(() => {}); } } catch {}
       const after = new Pool();
       st.criadas = (st.criadas || 0) + (after.byProvider('claude').filter(a => a.email).length - totalAntes);
       writeSt();

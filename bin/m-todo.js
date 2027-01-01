@@ -503,8 +503,12 @@ async function main() {
       const gctx = cur.context;
       const gpage = gctx.pages()[0] || await gctx.newPage();
       try {
+        // 5 abas: cada aba cria 1 conta por vez (padrao abre 5 abas no mesmo navegador; --tabs N ajusta)
+        const tabs = Math.max(1, Math.min(5, parseInt(flag('tabs') || '5', 10) || 5));
         // onda nova: cria exatamente N contas NOVAS; contas antigas do pool nao entram na conta
-        const res = await createAccounts(null, n, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: async () => ({ page: gpage, ctx: gctx, bucket: 0 }), newWave: true });
+        const res = await createAccounts(null, n, { log: (m) => console.log(m), pace: !has('no-pace'), launchPage: async () => ({ page: gpage, ctx: gctx, bucket: 0 }), newWave: true, tabs });
+        // fecha as abas extras abertas pela automacao (mantem a aba principal do chat)
+        try { for (const p of gctx.pages().slice(1)) await p.close().catch(() => {}); } catch {}
         out(res);
       } catch (e) {
         console.error('gen falhou: ' + String(e.message || e));
