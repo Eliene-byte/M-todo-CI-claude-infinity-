@@ -1,19 +1,21 @@
-// src/core/farm.js — FARM continuo em segundo plano: cria contas sem parar, sem perguntar quantidade.
-// Nao existe "alvo": ele mantem uma onda sempre com contas novas, cria mais quando acaba, ativa/rotaciona
-// em segundo plano (headless) e respeita o pace anti-ban (15/h por IP; com proxies = N*15/h).
-// Comandos: farm start (destacado, escondido) | farm run (primeiro plano) | farm stop | farm status | farm log
+// src/core/farm.js — FARM auto: cria contas sem perguntar quantidade, no ritmo configurado (padrao 10 contas a cada 30s).
+// Roda NO TERMINAL ATUAL (sem PowerShell, sem janela nova): o terminal fica aberto mostrando logs e barra de progresso.
+// A automacao roda na aba de trabalho; a aba do chat fica sempre intocada (2 abas: chat + criacao).
+// Comandos: farm run (padrao, terminal atual) | farm start (mesmo, abre janela de terminal se nao houver) | farm stop | farm status | farm log
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Pool } from './pool.js';
-import { load, save } from './state.js';
-import { createAccounts, makeGenLauncher } from './generator.js';
+import { createAccounts } from './generator.js';
 import { runPool } from '../workers/pool-worker.js';
 import { launchPersistent } from './antidetect.js';
 import * as progress from './progress.js';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// RITMO: 10 contas a cada 30s por padrao (config em .m-todo/farm-rate.json; env FARM_BATCH / FARM_WINDOW_SEC)
+const DEFAULT_BATCH = 10;
+const DEFAULT_WINDOW_SEC = 30;
 
 export function farmPaths(root = process.cwd()) {
   const dir = path.join(root, '.m-todo');
@@ -23,14 +25,34 @@ export function farmPaths(root = process.cwd()) {
     log: path.join(dir, 'farm.log'),
     stop: path.join(dir, 'farm.stop'),
     status: path.join(dir, 'farm.json'),
+    rate: path.join(dir, 'farm-rate.json'),
   };
+}
+
+export function farmRate(root = process.cwd()) {
+  try {
+    const j = JSON.parse(fs.readFileSync(farmPaths(root).rate, 'utf8'));
+    return { batch: Math.max(1, parseInt(j.batch, 10) || DEFAULT_BATCH), windowSec: Math.max(1, parseInt(j.windowSec, 10) || DEFAULT_WINDOW_SEC) };
+  } catch {
+    return {
+      batch: Math.max(1, parseInt(process.env.FARM_BATCH || DEFAULT_BATCH, 10) || DEFAULT_BATCH),
+      windowSec: Math.max(10, parseInt(process.env.FARM_WINDOW_SEC || DEFAULT_WINDOW_SEC, 10) || DEFAULT_WINDOW_SEC),
+    };
+  }
+}
+export function setFarmRate({ batch, windowSec } = {}, root = process.cwd()) {
+  const cur = farmRate(root);
+  const j = { batch: Math.max(1, Math.min(1000, parseInt(batch ?? cur.batch, 10) || cur.batch)), windowSec: Math.max(10, Math.min(3600, parseInt(windowSec ?? cur.windowSec, 10) || cur.windowSec)) };
+  fs.mkdirSync(farmPaths(root).dir, { recursive: true });
+  fs.writeFileSync(farmPaths(root).rate, JSON.stringify(j, null, 2));
+  return j;
 }
 
 function alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
 function killPid(pid) {
   if (!pid) return;
   try { process.kill(pid); } catch {}
-  try { spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', timeout: 8000 }); } catch {}
+  try { spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', timeout: 8000, windowsHide: true }); } catch {}
 }
 export function farmStatus(root = process.cwd()) {
   const p = farmPaths(root);
@@ -39,7 +61,7 @@ export function farmStatus(root = process.cwd()) {
   const filePid = fs.existsSync(p.pid) ? parseInt(fs.readFileSync(p.pid, 'utf8'), 10) : null;
   const pid = st.pid || filePid || null;
   const running = !!(pid && alive(pid));
-  return { running, pid: running ? pid : null, cycles: st.cycles || 0, criadas: st.criadas || 0, ativadas: st.ativadas || 0, totais: st.totais || null, startedAt: st.startedAt || null, lastCycleAt: st.lastCycleAt || null, lastError: st.lastError || null, log: p.log };
+  return { running, pid: running ? pid : null, cycles: st.cycles || 0, criadas: st.criadas || 0, ativadas: st.ativadas || 0, totais: st.totais || null, batch: st.batch || farmRate(root).batch, windowSec: st.windowSec || farmRate(root).windowSec, startedAt: st.startedAt || null, lastCycleAt: st.lastCycleAt || null, lastError: st.lastError || null, log: p.log };
 }
 
 export function tailFarmLog(lines = 30, root = process.cwd()) {
@@ -55,27 +77,46 @@ export function stopFarm(root = process.cwd()) {
   return { ok: true, stopped: killed, pid: killed ? st.pid : null };
 }
 
-/** Sobe o farm em segundo plano (processo destacado, sem janela de terminal). */
-export function startFarm({ root = process.cwd(), batch = 20, headless = true } = {}) {
+/**
+ * Sobe o farm. NO TERMINAL ATUAL (padrao): spawna e ANEXA os logs no terminal ate parar (nunca fecha, sem janela nova).
+ * Se chamado de um instalador/atalho (sem TTY ou --detach): abre UMA janela de terminal propria (node detached), sem PowerShell.
+ */
+export function startFarm({ root = process.cwd(), batch = null, windowSec = null, headless = false, detach = false, attach = true, log = (m) => console.log(m) } = {}) {
   const cur = farmStatus(root);
-  if (cur.running) return { ok: true, already: true, ...cur };   // (o CLI para o antigo antes de chamar)
+  if (cur.running) return Promise.resolve({ ok: true, already: true, ...cur });
   const r = root && fs.existsSync(path.join(root, 'bin', 'm-todo.js')) ? root : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const script = path.join(r, 'bin', 'm-todo.js');
-  const args = [script, 'farm', 'run', '--batch', String(Math.max(1, Math.min(100, parseInt(batch, 10) || 20)))];
+  const rate = farmRate(r);
+  const b = Math.max(1, Math.min(1000, parseInt(batch ?? rate.batch, 10) || rate.batch));
+  const w = Math.max(10, Math.min(3600, parseInt(windowSec ?? rate.windowSec, 10) || rate.windowSec));
+  const args = [script, 'farm', 'run', '--batch', String(b), '--window', String(w)];
   if (headless) args.push('--headless'); else args.push('--visible');
-  // janela de TERMINAL visivel propria do node (detached cria console novo no Windows) — automacao conforme --visible/--headless
-  const child = spawn(process.execPath, args, { cwd: r, detached: true, stdio: 'ignore', windowsHide: false });
-  child.unref();
   const p = farmPaths(r);
-  try { fs.mkdirSync(p.dir, { recursive: true }); fs.writeFileSync(p.pid, String(child.pid)); fs.writeFileSync(p.status, JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString(), cycles: 0, criadas: 0, ativadas: 0 }, null, 2)); } catch {}
-  return { ok: true, started: true, pid: child.pid || null, root: r, log: p.log, batch: Math.max(1, Math.min(100, parseInt(batch, 10) || 5)), headless: !!headless };
+  fs.mkdirSync(p.dir, { recursive: true });
+  if (detach || !attach) {
+    // janela de terminal propria do node (console novo no Windows) — NUNCA PowerShell
+    const child = spawn(process.execPath, args, { cwd: r, detached: true, stdio: 'ignore', windowsHide: false });
+    child.unref();
+    try { fs.writeFileSync(p.pid, String(child.pid)); fs.writeFileSync(p.status, JSON.stringify({ pid: child.pid, batch: b, windowSec: w, startedAt: new Date().toISOString(), cycles: 0, criadas: 0, ativadas: 0 }, null, 2)); } catch {}
+    return Promise.resolve({ ok: true, started: true, pid: child.pid || null, root: r, log: p.log, batch: b, windowSec: w, headless: !!headless, detached: true });
+  }
+  // terminal atual: mesmos streams (sem janela nova, sem PowerShell)
+  const child = spawn(process.execPath, args, { cwd: r, stdio: 'inherit', windowsHide: false });
+  return new Promise((resolve) => {
+    child.on('exit', (code) => {
+      const st = farmStatus(r);
+      log('');
+      log('farm encerrado (codigo ' + (code ?? '?') + ') · contas no pool: ' + (st.totais ? st.totais.total : '?') + ' · terminal continua aberto');
+      resolve({ ok: true, exited: true, code: code ?? null, ...st });
+    });
+  });
 }
 
 /**
- * Loop do farm (roda ate stop/sinal). Nao pede quantidade: batch e' o tamanho de cada leva de contas novas.
- * Mantem a onda atual com contas; quando a onda esgota/esvazia, cria outra leva (newWave) automaticamente.
+ * Loop do farm (roda ate stop/sinal). Sem quantidade/alvo: a cada janela (30s) cria uma leva de `batch` (10) contas NOVAS.
+ * Respeita o pace anti-ban (15/h sem proxy; rotativo/proxies = mais). Mostra tudo no terminal em tempo real.
  */
-export async function runFarm({ root = process.cwd(), batch = 5, headless = true, log = (m) => console.log(m) } = {}) {
+export async function runFarm({ root = process.cwd(), batch = null, windowSec = null, headless = false, log = (m) => console.log(m) } = {}) {
   process.chdir(root);
   const p = farmPaths(root);
   fs.mkdirSync(p.dir, { recursive: true });
@@ -85,17 +126,20 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
   }
   try { fs.rmSync(p.stop, { force: true }); } catch {}
   fs.writeFileSync(p.pid, String(process.pid));
+  const rate = farmRate(root);
+  const b = Math.max(1, Math.min(1000, parseInt(batch ?? rate.batch, 10) || rate.batch));
+  const wSec = Math.max(10, Math.min(3600, parseInt(windowSec ?? rate.windowSec, 10) || rate.windowSec));
   const say = (m) => { const line = '[' + new Date().toISOString().replace('T', ' ').slice(0, 19) + '] ' + m; log(line); try { fs.appendFileSync(p.log, line + '\n'); } catch {} };
   let stopping = false;
-  const mkStop = (sig) => () => { stopping = true; say('sinal ' + sig + ' — encerrando no fim do ciclo'); };
+  const mkStop = (sig) => () => { stopping = true; say('sinal ' + sig + ' — encerrando no fim do ciclo (terminal continua aberto)'); };
   process.on('SIGINT', mkStop('SIGINT')); process.on('SIGTERM', mkStop('SIGTERM'));
 
-  const st = { pid: process.pid, startedAt: new Date().toISOString(), cycles: 0, criadas: 0, ativadas: 0, batch, headless };
+  const st = { pid: process.pid, startedAt: new Date().toISOString(), cycles: 0, criadas: 0, ativadas: 0, batch: b, windowSec: wSec, headless };
   const writeSt = () => { try { fs.writeFileSync(p.status, JSON.stringify(st, null, 2)); } catch {} };
   writeSt();
-  say('FARM iniciado (pid ' + process.pid + ') · sem quantidade/alvo · leva=' + batch + ' · ' + (headless ? 'segundo plano (headless)' : 'janela visivel') + ' · teto anti-ban do pace continua');
+  say('FARM iniciado (pid ' + process.pid + ') · ritmo: ' + b + ' contas a cada ' + wSec + 's · ' + (headless ? 'navegador escondido' : 'janela de criacao visivel') + ' · pace anti-ban ativo · Ctrl+C para parar');
 
-  // um unico navegador de automacao (headless) reaproveitado em todas as levas
+  // navegador de automacao: aba de TRABALHO separada da aba do CHAT (chat fica intocado)
   let app = null, appCtx = null, appPage = null, chatPage = null;
   const ensureApp = async () => {
     if (appCtx && appPage && !appPage.isClosed()) return;
@@ -104,13 +148,11 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
     try {
       app = await launchPersistent(prof, { headless, log: () => {} });
     } catch (e) {
-      // perfil travado de execucao anterior: remove locks e tenta de novo
       try { fs.rmSync(path.join(prof, 'parent.lock'), { force: true }); fs.rmSync(path.join(prof, 'lock'), { force: true }); } catch {}
       await sleep(1500);
       app = await launchPersistent(prof, { headless, log: () => {} });
     }
     appCtx = app.context;
-    // aba do CHAT (primeira) fica intocada; automacao roda numa aba propria
     chatPage = appCtx.pages()[0] || await appCtx.newPage();
     appPage = await appCtx.newPage();
   };
@@ -119,62 +161,52 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
   try {
     while (!stopping) {
       if (fs.existsSync(p.stop)) { say('arquivo de parada detectado'); break; }
+      const cycleStart = Date.now();
       n++; st.cycles = n; st.lastCycleAt = new Date().toISOString(); writeSt();
       const pool = new Pool();
-      const wave = pool.currentWave();
-      const waveId = wave ? wave.id : null;
-      const waveTotal = waveId ? pool.waveAccounts(waveId, 'claude').length : 0;
-      const avail = waveId ? pool.available('claude', { waveId }).filter(a => a.email).length : 0;
-      const waveExh = waveId ? pool.exhaustedAccounts('claude', { waveId }).length : 0;
-      say('ciclo ' + n + ': onda=' + (waveId || 'nenhuma') + ' contas=' + waveTotal + ' disponiveis=' + avail + ' esgotadas=' + waveExh);
-      say('  ' + progress.line(waveTotal, Math.max(batch, waveTotal), 'onda ' + (waveId || '-')));
-      {
-        const all = pool.byProvider('claude').filter(a => a.email);
-        const ativas = all.filter(a => a.active).length;
-        const esgot = all.filter(a => a.exhausted).length;
-        const pct = all.length ? Math.round((ativas / all.length) * 100) : 0;
-        say('  ' + progress.line(ativas, Math.max(1, all.length), 'TOTAL: ' + ativas + '/' + all.length + ' contas ativas (' + pct + '%) · esgotadas ' + esgot + ' · disponiveis ' + avail));
-        st.totais = { total: all.length, ativas, esgotadas: esgot, disponiveis: avail, pct };
-        writeSt();
-      }
+      const all0 = pool.byProvider('claude').filter(a => a.email);
+      const ativas0 = all0.filter(a => a.active).length;
+      say('ciclo ' + n + ' · leva ' + b + ' contas em ' + wSec + 's · total no pool ' + all0.length + ' (' + (all0.length ? Math.round((ativas0 / all0.length) * 100) : 0) + '% ativas)');
+      say('  ' + progress.line(all0.length, Math.max(1, all0.length), 'TOTAL no pool'));
 
-      // 1) sem onda ou onda toda esgotada/vazia -> cria leva NOVA de contas (sem perguntar nada)
-      if (!waveId || (avail === 0 && (waveTotal === 0 || waveExh >= waveTotal))) {
-        say('  criando leva nova de ' + batch + ' conta(s) NOVA(S) em segundo plano...');
-        await ensureApp();
-        const genLaunch = async () => ({ page: appPage, ctx: appCtx, bucket: 0 });
-        try {
-          await createAccounts(null, batch, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true });
-        } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha ao criar: ' + st.lastError); }
-        const after = new Pool();
-        st.criadas = (st.criadas || 0) + (after.currentWave() ? after.waveCount(after.currentWave().id, 'claude') : 0);
-        writeSt();
-        {
-          const allNow = after.byProvider('claude').filter(a => a.email);
-          say('  ' + progress.line(allNow.filter(a => a.active).length, Math.max(1, allNow.length), 'TOTAL agora: ' + allNow.length + ' contas no pool'));
-        }
-      }
+      // 1) cria a leva NOVA (newWave) de `b` contas — pace anti-ban respeitado dentro do createAccounts
+      await ensureApp();
+      const genLaunch = async () => ({ page: appPage, ctx: appCtx, bucket: 0 });
+      try {
+        await createAccounts(null, b, { log: (m) => say(String(m)), pace: true, launchPage: genLaunch, newWave: true });
+      } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha ao criar: ' + st.lastError); }
+      const after = new Pool();
+      st.criadas = (st.criadas || 0) + b;
+      writeSt();
 
-      // 2) ativa/rotaciona as contas disponiveis da onda (headless, na aba de automacao)
+      // 2) ativa/rotaciona as contas da onda nova (na aba de trabalho)
       const pool2 = new Pool();
       const w2 = pool2.currentWave();
       const wid2 = w2 ? w2.id : null;
-      const pend = wid2 ? pool2.available('claude', { waveId: wid2 }).filter(a => a.email).length : 0;
-      if (pend > 0) {
+      if (wid2) {
         try {
-          await ensureApp();
           const res = await runPool('claude', 1, { waveId: wid2, headless, caveman: true, keepOpenOnFail: false, sharedCtx: appCtx, sharedPage: appPage });
           const okN = (res || []).filter(r => r && r.ok).length;
           st.ativadas = (st.ativadas || 0) + okN;
           say('  ativacao: ' + okN + '/' + (res || []).length + ' ok');
-        } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha na ativacao: ' + st.lastError); try { await appCtx?.close?.(); } catch {} appCtx = null; appPage = null; await sleep(15000); }
+        } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha na ativacao: ' + st.lastError); try { await appCtx?.close?.(); } catch {} appCtx = null; appPage = null; await sleep(5000); }
       }
+      const allNow = after.byProvider('claude').filter(a => a.email);
+      const ativasNow = allNow.filter(a => a.active).length;
+      st.totais = { total: allNow.length, ativas: ativasNow, esgotadas: allNow.filter(a => a.exhausted).length, pct: allNow.length ? Math.round((ativasNow / allNow.length) * 100) : 0 };
       writeSt();
+      say('  ' + progress.line(ativasNow, Math.max(1, allNow.length), 'TOTAL: ' + ativasNow + '/' + allNow.length + ' contas ativas (' + st.totais.pct + '%)'));
+
       if (stopping) break;
-      // pausa curta entre ciclos (o pace controla o ritmo real)
-      for (let i = 0; i < 10 && !stopping; i++) {
-        if (fs.existsSync(p.stop)) { stopping = true; break; }
-        await sleep(1000);
+      // 3) espera o restante da janela (30s): cada ciclo = 10 contas a cada 30s
+      const remain = wSec * 1000 - (Date.now() - cycleStart);
+      if (remain > 500) {
+        say('  proxima leva em ' + Math.ceil(remain / 1000) + 's');
+        const until = Date.now() + remain;
+        while (!stopping && Date.now() < until) {
+          if (fs.existsSync(p.stop)) { stopping = true; break; }
+          await sleep(Math.min(1000, until - Date.now()));
+        }
       }
     }
   } finally {

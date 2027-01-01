@@ -58,7 +58,8 @@ function usage() {
   console.log('  rate [H]                               ritmo anti-ban: mostra ou define o teto de contas/hora (padrao 15, max 20 sem proxy)');
   console.log('  turbo [H]                              modo turbo multi-proxy (padrao 80/h): cada proxy/IP tem teto proprio (max 15/h por IP)');
   console.log('  api [start|run|stop|status|log] [--port 8787]  API local (OpenAI /v1/chat/completions + Anthropic /v1/messages) usando as contas do pool');
-  console.log('  farm [start|run|stop|status|log] [--batch N] [--visible]  FARM continuo em segundo plano: cria contas SEM PARAR e sem perguntar quantidade (padrao: headless, levas de 5)');
+  console.log('  farm [start|run|stop|status|log|rate --batch N --window S]  FARM auto no terminal atual (sem PowerShell): 10 contas NOVAS a cada 30s, sem perguntar quantidade');
+  console.log('  (farm usa so o terminal atual; --detach abre janela propria do node; criacao e ativacao rodam na aba de trabalho; chat intocado)');
   console.log('  loop [--parallel 1] [--target N] [--once] [--headless]  roteador por ONDA: esgotou a conta -> proxima; onda esgotou -> cria onda nova com N contas novas');
   console.log('  task "pergunta" [--provider claude]    manda a tarefa no claude.ai; se o limite acabar no meio, troca de conta e CONTINUA (contingencia)');
   console.log('  watch [--interval MS] [--max N]        MONITORA a aba em uso: se o limite acabar na tela, marca a conta, troca para a proxima e continua (sem fechar aba)');
@@ -256,19 +257,29 @@ async function main() {
     }
     case 'farm': {
       const sub = argv[1] || 'start';
-      const batch = Math.max(1, Math.min(100, parseInt(flag('batch') || '20', 10) || 20));
+      // ritmo: 10 contas a cada 30s (configuravel com --batch N --window S)
+      const rate = farm.farmRate(process.cwd());
+      const batch = Math.max(1, Math.min(1000, parseInt(flag('batch') || String(rate.batch), 10) || rate.batch));
+      const windowSec = Math.max(10, Math.min(3600, parseInt(flag('window') || String(rate.windowSec), 10) || rate.windowSec));
       // padrao: janela VISIVEL (criacao) + terminal visivel; --headless esconde o navegador
       const headless = has('headless');
-      if (sub === 'run') { await farm.runFarm({ root: process.cwd(), batch, headless, log: (m) => console.log(m) }); break; }
+      if (sub === 'run') { await farm.runFarm({ root: process.cwd(), batch, windowSec, headless, log: (m) => console.log(m) }); break; }
       if (sub === 'stop') { out(farm.stopFarm()); break; }
       if (sub === 'status') { out(farm.farmStatus()); break; }
       if (sub === 'log') { console.log(farm.tailFarmLog(parseInt(flag('lines') || '40', 10) || 40).join('\n')); break; }
-      // start: se ja existir farm antigo rodando, para ele e sobe um novo (com o codigo atual e janela visivel)
+      if (sub === 'rate') {
+        if (flag('batch') || flag('window')) out({ ok: true, ...farm.setFarmRate({ batch: flag('batch') ? parseInt(flag('batch'), 10) : undefined, windowSec: flag('window') ? parseInt(flag('window'), 10) : undefined }) });
+        else out(farm.farmRate(process.cwd()));
+        break;
+      }
+      // start: roda NO TERMINAL ATUAL (logs ao vivo, nunca fecha, sem janela nova, sem PowerShell).
+      // --detach abre uma janela de terminal propria do node (para atalho/instalador).
       const cur = farm.farmStatus();
       if (cur.running) { farm.stopFarm(); await new Promise(r => setTimeout(r, 1500)); }
-      const r = farm.startFarm({ root: process.cwd(), batch, headless });
-      out(r);
-      console.log('farm iniciado — janela "M-TODO FARM" aberta com os logs em tempo real (fechar so com Ctrl+C ou farm stop)');
+      const r = await farm.startFarm({ root: process.cwd(), batch, windowSec, headless, detach: has('detach') });
+      if (r && r.already) { out(r); break; }
+      if (has('detach')) { out(r); console.log('farm iniciado em janela propria (node) · logs: ' + r.log); }
+      break;
       console.log('  pare com: node bin\\m-todo.js farm stop · status: node bin\\m-todo.js farm status');
       break;
     }
