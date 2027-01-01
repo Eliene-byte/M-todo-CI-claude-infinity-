@@ -4,7 +4,7 @@
 // Comandos: farm start (destacado, escondido) | farm run (primeiro plano) | farm stop | farm status | farm log
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Pool } from './pool.js';
 import { load, save } from './state.js';
@@ -27,7 +27,11 @@ export function farmPaths(root = process.cwd()) {
 }
 
 function alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
-
+function killPid(pid) {
+  if (!pid) return;
+  try { process.kill(pid); } catch {}
+  try { spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', timeout: 8000 }); } catch {}
+}
 export function farmStatus(root = process.cwd()) {
   const p = farmPaths(root);
   let st = {};
@@ -47,7 +51,7 @@ export function stopFarm(root = process.cwd()) {
   try { fs.mkdirSync(p.dir, { recursive: true }); fs.writeFileSync(p.stop, new Date().toISOString()); } catch {}
   const st = farmStatus(root);
   let killed = false;
-  if (st.pid) { try { process.kill(st.pid); killed = true; } catch {} }
+  if (st.pid) { killPid(st.pid); killed = true; }
   return { ok: true, stopped: killed, pid: killed ? st.pid : null };
 }
 
@@ -96,6 +100,7 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
   const ensureApp = async () => {
     if (appCtx && appPage && !appPage.isClosed()) return;
     const prof = path.join(root, '.m-todo', 'profiles', 'app-auto');
+    try { fs.rmSync(path.join(prof, 'parent.lock'), { force: true }); fs.rmSync(path.join(prof, 'lock'), { force: true }); } catch {}
     try {
       app = await launchPersistent(prof, { headless, log: () => {} });
     } catch (e) {
@@ -160,7 +165,7 @@ export async function runFarm({ root = process.cwd(), batch = 5, headless = true
           const okN = (res || []).filter(r => r && r.ok).length;
           st.ativadas = (st.ativadas || 0) + okN;
           say('  ativacao: ' + okN + '/' + (res || []).length + ' ok');
-        } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha na ativacao: ' + st.lastError); }
+        } catch (e) { st.lastError = String((e && e.message) || e).slice(0, 160); say('  ! falha na ativacao: ' + st.lastError); try { await appCtx?.close?.(); } catch {} appCtx = null; appPage = null; await sleep(15000); }
       }
       writeSt();
       if (stopping) break;
